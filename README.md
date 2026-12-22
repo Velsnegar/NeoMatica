@@ -1,6 +1,6 @@
-# Schematica (unofficial NeoForge port)
+# NeoMatica
 
-Port of [Schematica](https://github.com/Lunatrius/Schematica) to NeoForge for Minecraft 1.21.1.
+An unofficial port of [Schematica](https://github.com/Lunatrius/Schematica) by Lunatrius to NeoForge for Minecraft 1.21.1.
 See `NOTICE.md` for credits and licenses.
 
 ## Building

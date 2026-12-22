@@ -106,7 +106,7 @@
   "schematica.config.saveEnabled.tooltip": "Autorise les joueurs à sauvegarder des schematics.",
   "schematica.config.loadEnabled": "Autoriser le Chargement",
   "schematica.config.loadEnabled.tooltip": "Autorise les joueurs à charger des schematics.",
-  "schematica.key.category": "Schematica",
+  "schematica.key.category": "NeoMatica",
   "schematica.key.load": "Charger un schematic",
   "schematica.key.save": "Enregistrer le schematic",
   "schematica.key.control": "Manipuler le schematic",

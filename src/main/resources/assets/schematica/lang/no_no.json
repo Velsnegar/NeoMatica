@@ -50,7 +50,7 @@
   "schematica.config.placeAdjacent.tooltip": "Plasser kun blokker hvis det er en tilstøtende blokk ved siden av dem.",
   "schematica.config.schematicDirectory": "Tegningskatalog",
   "schematica.config.schematicDirectory.tooltip": "Tegningskatalog.",
-  "schematica.key.category": "Schematica",
+  "schematica.key.category": "NeoMatica",
   "schematica.key.load": "Last tegning",
   "schematica.key.save": "Lagre tegning",
   "schematica.key.control": "Manipuler tegning"

@@ -98,7 +98,7 @@ final class ClientEvents {
         if (placement != null && ClientConfig.SHOW_DEBUG_INFO.get() && Minecraft.getInstance().getDebugOverlay().showDebugScreen()) {
             final Schematic schematic = placement.getSchematic();
             event.getLeft().add("");
-            event.getLeft().add("[Schematica] WHL: " + schematic.getWidth() + " / " + schematic.getHeight() + " / " + schematic.getLength()
+            event.getLeft().add("[NeoMatica] WHL: " + schematic.getWidth() + " / " + schematic.getHeight() + " / " + schematic.getLength()
                     + " @ " + placement.getOrigin().toShortString());
         }
     }

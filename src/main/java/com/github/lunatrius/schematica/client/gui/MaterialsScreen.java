@@ -200,9 +200,9 @@ public class MaterialsScreen extends Screen {
             this.stack = new ItemStack(item);
             this.check = Button.builder(Component.empty(), button -> toggle(Mark.CHECKED)).size(16, 16).build();
             this.hide = Button.builder(Component.translatable(materials.has(Mark.HIDDEN, item) ? "schematica.gui.show" : "schematica.gui.hide"),
-                    button -> toggle(Mark.HIDDEN)).size(40, 18).build();
+                    button -> toggle(Mark.HIDDEN)).size(48, 18).build();
             this.ignore = Button.builder(Component.translatable(materials.has(Mark.IGNORED, item) ? "schematica.gui.materialuse" : "schematica.gui.materialignore"),
-                    button -> toggle(Mark.IGNORED)).size(46, 18).build();
+                    button -> toggle(Mark.IGNORED)).size(48, 18).build();
         }
 
         private void toggle(final Mark mark) {
@@ -223,10 +223,10 @@ public class MaterialsScreen extends Screen {
             this.check.render(graphics, mouseX, mouseY, partialTick);
             graphics.renderItem(this.stack, left + 20, top + 1);
 
-            final int right = left + width - 92;
+            final int right = left + width - 100;
             this.hide.setPosition(right, top);
             this.hide.render(graphics, mouseX, mouseY, partialTick);
-            this.ignore.setPosition(right + 42, top);
+            this.ignore.setPosition(right + 50, top);
             this.ignore.render(graphics, mouseX, mouseY, partialTick);
 
             final int required = this.materials.getRequired(this.item);

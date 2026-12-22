@@ -102,7 +102,7 @@
   "schematica.config.saveEnabled.tooltip": "Позволяет игрокам сохранять схемы.",
   "schematica.config.loadEnabled": "Загрузка",
   "schematica.config.loadEnabled.tooltip": "Позволяет игрокам загружать схемы.",
-  "schematica.key.category": "Schematica",
+  "schematica.key.category": "NeoMatica",
   "schematica.key.load": "Загрузить схему",
   "schematica.key.save": "Сохранить схему",
   "schematica.key.control": "Управление схемой",

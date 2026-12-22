@@ -94,7 +94,7 @@
   "schematica.config.saveEnabled.tooltip": "プレイヤーがschematicを保存することを許可します",
   "schematica.config.loadEnabled": "読み込みの可否",
   "schematica.config.loadEnabled.tooltip": "プレイヤーがschematicを読み込むことを許可します",
-  "schematica.key.category": "Schematica",
+  "schematica.key.category": "NeoMatica",
   "schematica.key.load": "読み込み画面",
   "schematica.key.save": "保存画面",
   "schematica.key.control": "操作画面",
