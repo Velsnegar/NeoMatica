@@ -1,0 +1,147 @@
+package com.github.lunatrius.schematica.client;
+
+import com.github.lunatrius.schematica.Schematica;
+import com.github.lunatrius.schematica.client.render.SchematicView;
+import com.github.lunatrius.schematica.schematic.PrintRules;
+import com.github.lunatrius.schematica.schematic.Schematic;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
+import com.google.gson.reflect.TypeToken;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.fml.loading.FMLPaths;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+/** The items a schematic needs, how far the player is with them, and the player's own marks. */
+public final class Materials {
+    public enum Mark {
+        /** Not shown in the list, but still needed. */
+        HIDDEN,
+        /** Not placed by the printer and not needed. */
+        IGNORED,
+        /** Collected, because the player says so. */
+        CHECKED
+    }
+
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("schematica-materials.json");
+    private static final TypeToken<TreeMap<String, EnumMap<Mark, TreeSet<String>>>> FILE_TYPE = new TypeToken<>() {};
+
+    private final String name;
+    private final Map<Item, Integer> required = new HashMap<>();
+    private final Map<Item, Integer> placed = new HashMap<>();
+    private final EnumMap<Mark, TreeSet<String>> marks = new EnumMap<>(Mark.class);
+
+    Materials(final String name, final Schematic schematic) {
+        this.name = name;
+        final Map<BlockState, Integer> states = new IdentityHashMap<>();
+        for (final BlockPos pos : BlockPos.betweenClosed(0, 0, 0, schematic.getWidth() - 1, schematic.getHeight() - 1, schematic.getLength() - 1)) {
+            states.merge(schematic.getBlockState(pos), 1, Integer::sum);
+        }
+        states.forEach((state, amount) -> PrintRules.cost(state).forEach((item, count) -> this.required.merge(item, count * amount, Integer::sum)));
+
+        final EnumMap<Mark, TreeSet<String>> saved = readFile().get(name);
+        for (final Mark mark : Mark.values()) {
+            this.marks.put(mark, saved == null || saved.get(mark) == null ? new TreeSet<>() : saved.get(mark));
+        }
+    }
+
+    public Set<Item> getItems() {
+        return this.required.keySet();
+    }
+
+    public int getRequired(final Item item) {
+        return this.required.getOrDefault(item, 0);
+    }
+
+    /** As of the last {@link #countPlaced}. */
+    public int getPlaced(final Item item) {
+        return this.placed.getOrDefault(item, 0);
+    }
+
+    /** In the inventory and in the supply chests. */
+    public int getAvailable(final Item item) {
+        return countInInventory(Minecraft.getInstance().player, item) + Supplies.count(item);
+    }
+
+    public int getMissing(final Item item) {
+        return Math.max(0, getRequired(item) - getPlaced(item) - getAvailable(item));
+    }
+
+    public static int countInInventory(final Player player, final Item item) {
+        int count = 0;
+        for (final ItemStack stack : player.getInventory().items) {
+            if (isUsable(stack, item)) {
+                count += stack.getCount();
+            }
+        }
+        return count;
+    }
+
+    /** Named, filled or enchanted items are not building material. */
+    public static boolean isUsable(final ItemStack stack, final Item item) {
+        return stack.is(item) && stack.getComponentsPatch().isEmpty();
+    }
+
+    /** Looks at every block, so not for every tick. */
+    public void countPlaced(final Placement placement) {
+        this.placed.clear();
+        final Minecraft minecraft = Minecraft.getInstance();
+        final Schematic schematic = placement.getSchematic();
+        final BlockPos.MutableBlockPos world = new BlockPos.MutableBlockPos();
+        for (final BlockPos pos : BlockPos.betweenClosed(0, 0, 0, schematic.getWidth() - 1, schematic.getHeight() - 1, schematic.getLength() - 1)) {
+            final BlockState expected = schematic.getBlockState(pos);
+            if (!expected.isAir() && PrintRules.distance(PrintRules.target(expected), minecraft.level.getBlockState(world.setWithOffset(pos, placement.getOrigin()))) == 0) {
+                PrintRules.cost(expected).forEach((item, count) -> this.placed.merge(item, count, Integer::sum));
+            }
+        }
+    }
+
+    public boolean has(final Mark mark, final Item item) {
+        return this.marks.get(mark).contains(BuiltInRegistries.ITEM.getKey(item).toString());
+    }
+
+    public void toggle(final Mark mark, final Item item) {
+        final String id = BuiltInRegistries.ITEM.getKey(item).toString();
+        if (!this.marks.get(mark).remove(id)) {
+            this.marks.get(mark).add(id);
+        }
+        final TreeMap<String, EnumMap<Mark, TreeSet<String>>> all = readFile();
+        all.put(this.name, this.marks);
+        try {
+            Files.writeString(FILE, GSON.toJson(all, FILE_TYPE.getType()));
+        } catch (final IOException e) {
+            Schematica.LOGGER.error("Cannot save the material marks", e);
+        }
+    }
+
+    private static TreeMap<String, EnumMap<Mark, TreeSet<String>>> readFile() {
+        try {
+            if (Files.exists(FILE)) {
+                final TreeMap<String, EnumMap<Mark, TreeSet<String>>> all = GSON.fromJson(Files.readString(FILE), FILE_TYPE);
+                if (all != null) {
+                    return all;
+                }
+            }
+        } catch (final IOException | JsonParseException e) {
+            Schematica.LOGGER.error("Cannot read the material marks", e);
+        }
+        return new TreeMap<>();
+    }
+}

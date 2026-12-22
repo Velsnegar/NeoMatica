@@ -1,0 +1,243 @@
+package com.github.lunatrius.schematica.client;
+
+import com.github.lunatrius.schematica.client.AreaSelection.Part;
+import com.github.lunatrius.schematica.client.printer.Printer;
+import com.github.lunatrius.schematica.config.ClientConfig;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import org.lwjgl.glfw.GLFW;
+
+import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.List;
+
+/** The tool item (a stick), with the controls players know from Litematica. */
+public final class ToolHandler {
+    private static final double RANGE = 200;
+
+    public enum Mode { SELECT_AREA, MOVE_SCHEMATIC, LINK_CHESTS }
+
+    private static Mode mode = Mode.SELECT_AREA;
+
+    private ToolHandler() {}
+
+    public static boolean isActive() {
+        final LocalPlayer player = Minecraft.getInstance().player;
+        return player != null && ClientConfig.TOOL_ENABLED.get() && ClientConfig.isToolItem(player.getMainHandItem().getItem());
+    }
+
+    public static Mode getMode() {
+        return mode;
+    }
+
+    static void onMouseButton(final InputEvent.MouseButton.Pre event) {
+        final Minecraft minecraft = Minecraft.getInstance();
+        if (event.getAction() != GLFW.GLFW_PRESS || minecraft.screen != null || minecraft.getOverlay() != null
+                || minecraft.level == null || minecraft.player == null || !minecraft.mouseHandler.isMouseGrabbed()) {
+            return;
+        }
+        if (isActive()) {
+            if (minecraft.options.keyAttack.matchesMouse(event.getButton())) {
+                primary();
+            } else if (minecraft.options.keyUse.matchesMouse(event.getButton())) {
+                secondary();
+            } else if (minecraft.options.keyPickItem.matchesMouse(event.getButton())) {
+                middle();
+            } else {
+                return;
+            }
+            event.setCanceled(true);
+        } else if (minecraft.options.keyPickItem.matchesMouse(event.getButton()) && !Screen.hasShiftDown() && PreviewPicker.pickIfInFront()) {
+            event.setCanceled(true);
+        }
+    }
+
+    static void onScroll(final InputEvent.MouseScrollingEvent event) {
+        if (isActive() && scroll(event.getScrollDeltaY() + event.getScrollDeltaX(), Screen.hasControlDown(), Screen.hasAltDown())) {
+            event.setCanceled(true);
+        }
+    }
+
+    /** Returns false if the wheel should do what it normally does. */
+    static boolean scroll(final double delta, final boolean control, final boolean alt) {
+        final LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null || delta == 0 || !control && !alt) {
+            return false;
+        }
+        if (control) {
+            mode = Mode.values()[Math.floorMod(mode.ordinal() + (delta > 0 ? 1 : -1), Mode.values().length)];
+            if (mode == Mode.LINK_CHESTS) {
+                Supplies.query();
+            }
+            return true;
+        }
+        final Direction direction = Direction.orderedByNearest(player)[0];
+        final int amount = delta > 0 ? 1 : -1;
+        if (mode == Mode.SELECT_AREA) {
+            AreaSelection.nudge(direction, amount);
+        } else if (mode == Mode.MOVE_SCHEMATIC && ClientSchematic.get() != null) {
+            ClientSchematic.get().setOrigin(ClientSchematic.get().getOrigin().relative(direction, amount));
+        }
+        return true;
+    }
+
+    private static void primary() {
+        if (mode == Mode.SELECT_AREA) {
+            placeCorner(Part.CORNER_1);
+        }
+    }
+
+    private static void secondary() {
+        if (mode == Mode.SELECT_AREA) {
+            placeCorner(Part.CORNER_2);
+        } else if (mode == Mode.LINK_CHESTS) {
+            // Only within normal reach, as if opening the chest.
+            if (Minecraft.getInstance().hitResult instanceof BlockHitResult hit && hit.getType() != HitResult.Type.MISS) {
+                Supplies.toggle(hit.getBlockPos());
+            }
+        } else if (ClientSchematic.get() != null) {
+            // On top of the block clicked, or in its place while sneaking.
+            final BlockPos pos = target(!Minecraft.getInstance().player.isShiftKeyDown());
+            if (pos != null) {
+                ClientSchematic.get().setOrigin(pos);
+            }
+        }
+    }
+
+    private static void placeCorner(final Part corner) {
+        // The block clicked, or the space in front of it while sneaking.
+        final BlockPos pos = target(Minecraft.getInstance().player.isShiftKeyDown());
+        if (pos != null) {
+            AreaSelection.setCorner(corner, pos);
+            AreaSelection.select(corner);
+        }
+    }
+
+    @Nullable
+    private static BlockPos target(final boolean inFront) {
+        final LocalPlayer player = Minecraft.getInstance().player;
+        final Vec3 eye = player.getEyePosition();
+        final BlockHitResult hit = player.level().clip(new ClipContext(eye, eye.add(player.getViewVector(1).scale(RANGE)),
+                ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+        if (hit.getType() == HitResult.Type.MISS) {
+            return null;
+        }
+        return inFront ? hit.getBlockPos().relative(hit.getDirection()) : hit.getBlockPos();
+    }
+
+    private static void middle() {
+        if (mode == Mode.SELECT_AREA) {
+            if (Minecraft.getInstance().player.isShiftKeyDown()) {
+                AreaSelection.clear();
+            } else {
+                selectPart();
+            }
+        } else if (mode == Mode.MOVE_SCHEMATIC && ClientSchematic.get() != null) {
+            if (Minecraft.getInstance().player.isShiftKeyDown()) {
+                ClientSchematic.get().mirror(Minecraft.getInstance().player);
+            } else {
+                ClientSchematic.get().rotate();
+            }
+        }
+    }
+
+    /** Picks the corner under the crosshair, even behind blocks, or else the whole area. */
+    private static void selectPart() {
+        final LocalPlayer player = Minecraft.getInstance().player;
+        final Vec3 eye = player.getEyePosition();
+        final Vec3 end = eye.add(player.getViewVector(1).scale(RANGE));
+        Part nearest = Part.WHOLE;
+        double distance = Double.MAX_VALUE;
+        for (final Part corner : new Part[] { Part.CORNER_1, Part.CORNER_2 }) {
+            final BlockPos pos = AreaSelection.getCorner(corner);
+            final Vec3 hit = pos == null ? null : new AABB(pos).clip(eye, end).orElse(null);
+            if (hit != null && hit.distanceToSqr(eye) < distance) {
+                nearest = corner;
+                distance = hit.distanceToSqr(eye);
+            }
+        }
+        AreaSelection.select(nearest);
+    }
+
+    static void onRenderGui(final RenderGuiEvent.Post event) {
+        final Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.options.hideGui || minecraft.screen != null || minecraft.getDebugOverlay().showDebugScreen()) {
+            return;
+        }
+        final List<Component> lines = new ArrayList<>();
+        if (isActive()) {
+            describe(lines);
+        }
+        lines.addAll(Printer.describe());
+
+        int y = 4;
+        for (final Component line : lines) {
+            event.getGuiGraphics().fill(2, y - 1, 6 + minecraft.font.width(line), y + 9, 0x80000000);
+            event.getGuiGraphics().drawString(minecraft.font, line, 4, y, 0xFFFFFF);
+            y += 10;
+        }
+    }
+
+    private static void describe(final List<Component> lines) {
+        lines.add(text(switch (mode) {
+            case SELECT_AREA -> "mode.select";
+            case MOVE_SCHEMATIC -> "mode.move";
+            case LINK_CHESTS -> "mode.link";
+        }).withStyle(ChatFormatting.GREEN));
+        if (mode == Mode.SELECT_AREA) {
+            lines.add(position("corner1", AreaSelection.getCorner(Part.CORNER_1)).withStyle(ChatFormatting.RED));
+            lines.add(position("corner2", AreaSelection.getCorner(Part.CORNER_2)).withStyle(ChatFormatting.BLUE));
+            final BoundingBox box = AreaSelection.getBox();
+            if (box != null) {
+                lines.add(text("size", box.getXSpan(), box.getYSpan(), box.getZSpan()));
+            }
+            lines.add(text("moving", text(switch (AreaSelection.getSelected()) {
+                case WHOLE -> "part.whole";
+                case CORNER_1 -> "part.corner1";
+                case CORNER_2 -> "part.corner2";
+            })));
+            lines.add(hint("hint.corners"));
+            lines.add(hint("hint.part"));
+            lines.add(hint("hint.clear"));
+            lines.add(text("hint.save", KeyBindings.SAVE.getTranslatedKeyMessage()).withStyle(ChatFormatting.GRAY));
+        } else if (mode == Mode.LINK_CHESTS) {
+            lines.add(text("chests", Supplies.getChests().size()));
+            lines.add(hint("hint.link"));
+        } else {
+            final Placement placement = ClientSchematic.get();
+            lines.add(placement == null ? Component.translatable("schematica.gui.noschematic") : position("origin", placement.getOrigin()));
+            lines.add(hint("hint.place"));
+            lines.add(hint("hint.turn"));
+        }
+        if (mode != Mode.LINK_CHESTS) {
+            lines.add(hint("hint.nudge"));
+        }
+        lines.add(hint("hint.mode"));
+    }
+
+    private static MutableComponent position(final String key, @Nullable final BlockPos pos) {
+        return text(key, pos == null ? "-" : pos.toShortString());
+    }
+
+    private static Component hint(final String key) {
+        return text(key).withStyle(ChatFormatting.GRAY);
+    }
+
+    private static MutableComponent text(final String key, final Object... args) {
+        return Component.translatable("schematica.tool." + key, args);
+    }
+}
