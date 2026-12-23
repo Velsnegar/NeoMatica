@@ -1,5 +1,6 @@
 package com.github.lunatrius.schematica.client;
 
+import com.github.lunatrius.schematica.client.gui.ChestsScreen;
 import com.github.lunatrius.schematica.client.gui.ControlScreen;
 import com.github.lunatrius.schematica.client.gui.LoadScreen;
 import com.github.lunatrius.schematica.client.gui.MaterialsScreen;
@@ -49,6 +50,7 @@ final class ClientEvents {
         openOnPress(KeyBindings.CONTROL, ControlScreen::new);
         openOnPress(KeyBindings.MATERIALS, MaterialsScreen::new);
         openOnPress(KeyBindings.SWAP, SwapScreen::new);
+        openOnPress(KeyBindings.CHESTS, ChestsScreen::new);
         while (KeyBindings.PRINTER_TOGGLE.consumeClick()) {
             final Minecraft minecraft = Minecraft.getInstance();
             if (Printer.isEnabled() || CreativePaste.isRunning()) {

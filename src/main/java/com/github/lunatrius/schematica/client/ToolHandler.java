@@ -9,7 +9,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.world.level.ClipContext;
@@ -86,12 +85,31 @@ public final class ToolHandler {
             }
             return true;
         }
-        final Direction direction = Direction.orderedByNearest(player)[0];
-        final int amount = delta > 0 ? 1 : -1;
-        if (mode == Mode.SELECT_AREA) {
-            AreaSelection.nudge(direction, amount);
-        } else if (mode == Mode.MOVE_SCHEMATIC && ClientSchematic.get() != null) {
-            ClientSchematic.get().setOrigin(ClientSchematic.get().getOrigin().relative(direction, amount));
+        return push(player, delta > 0 ? 1 : -1);
+    }
+
+    /**
+     * Pushes the face under the crosshair away, or pulls it closer. The schematic goes with it, the area changes its size.
+     * Returns false if there is none.
+     */
+    private static boolean push(final LocalPlayer player, final int amount) {
+        if (mode == Mode.LINK_CHESTS) {
+            return false;
+        }
+        final Vec3 eye = player.getEyePosition();
+        final Vec3 view = player.getViewVector(1);
+        // Only what the player can see: the selection is not drawn while the schematic is being moved.
+        final AABB area = mode == Mode.SELECT_AREA ? AreaSelection.getTargetBox() : null;
+        final FaceTarget onArea = area == null ? null : FaceTarget.find(area, eye, view, RANGE);
+        final Placement placement = ClientSchematic.get();
+        final FaceTarget onSchematic = placement == null || !placement.isVisible() || !placement.isHere() ? null
+                : FaceTarget.find(placement.getBounds(), eye, view, RANGE);
+        if (onArea != null && (onSchematic == null || onArea.distance() <= onSchematic.distance())) {
+            AreaSelection.moveFace(onArea.face(), onArea.away(), amount);
+        } else if (onSchematic != null) {
+            placement.setOrigin(placement.getOrigin().relative(onSchematic.away(), amount));
+        } else {
+            return false;
         }
         return true;
     }
@@ -124,7 +142,8 @@ public final class ToolHandler {
         final BlockPos pos = target(Minecraft.getInstance().player.isShiftKeyDown());
         if (pos != null) {
             AreaSelection.setCorner(corner, pos);
-            AreaSelection.select(corner);
+            // The wheel moves the faces of the area unless the player chooses a corner.
+            AreaSelection.select(Part.WHOLE);
         }
     }
 

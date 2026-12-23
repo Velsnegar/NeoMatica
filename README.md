@@ -9,7 +9,8 @@ Everything is in one window with a tab for each task. Drag the window by the bar
 corners to resize it, and double-click the bar to restore it. Before printing, choose what may happen to blocks that are already
 there (the same four modes as Create's schematicannon), whether chests and machines are protected, and whether to go on
 without missing items. In survival mode the printer breaks what is in the way with your best tool. The Swap tab exchanges
-one kind of block for another, including blocks of mods you do not have.
+one kind of block for another, including blocks of mods you do not have. The Chests tab shows where the chests linked
+to the printer are.
 
 See `NOTICE.md` for credits and licenses.
 

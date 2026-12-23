@@ -50,6 +50,19 @@ public final class Supplies {
         }
     }
 
+    /** The server decides again. An older version of the mod there does not know this request. */
+    public static boolean canTeleport() {
+        final Minecraft minecraft = Minecraft.getInstance();
+        return minecraft.player != null && minecraft.player.hasPermissions(SupplyNetwork.TELEPORT_PERMISSION)
+                && minecraft.getConnection() != null && minecraft.getConnection().hasChannel(SupplyNetwork.Teleport.TYPE);
+    }
+
+    public static void teleport(final BlockPos pos) {
+        if (canTeleport()) {
+            PacketDistributor.sendToServer(new SupplyNetwork.Teleport(pos));
+        }
+    }
+
     public static void query() {
         if (isAvailable()) {
             PacketDistributor.sendToServer(new SupplyNetwork.Query());

@@ -31,6 +31,7 @@ public abstract class ModScreen extends Screen {
         POSITION(Items.COMPASS, KeyBindings.CONTROL, ControlScreen::new, true),
         PRINT(Items.BRICKS, KeyBindings.PRINTER_TOGGLE, PrintScreen::new, true),
         MATERIALS(Items.HOPPER, KeyBindings.MATERIALS, MaterialsScreen::new, true),
+        CHESTS(Items.BARREL, KeyBindings.CHESTS, ChestsScreen::new, false),
         SWAP(Items.PISTON, KeyBindings.SWAP, SwapScreen::new, true),
         SAVE(Items.WRITABLE_BOOK, KeyBindings.SAVE, SaveScreen::new, false);
 

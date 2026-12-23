@@ -3,6 +3,7 @@ package com.github.lunatrius.schematica.client;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.phys.AABB;
 
 import javax.annotation.Nullable;
 
@@ -46,13 +47,39 @@ public final class AreaSelection {
         return corner1 == null || corner2 == null ? null : BoundingBox.fromCorners(corner1, corner2);
     }
 
-    public static void nudge(final Direction direction, final int amount) {
-        if (selected != Part.CORNER_2 && corner1 != null) {
-            corner1 = corner1.relative(direction, amount);
+    /** The box whose faces the wheel moves: the area, or only the chosen corner. Null if that is not set. */
+    @Nullable
+    public static AABB getTargetBox() {
+        if (selected == Part.WHOLE && getBox() != null) {
+            return AABB.of(getBox());
         }
-        if (selected != Part.CORNER_1 && corner2 != null) {
-            corner2 = corner2.relative(direction, amount);
+        final BlockPos corner = selected == Part.WHOLE && corner1 != null ? corner1 : getCorner(selected);
+        return corner == null ? null : new AABB(corner);
+    }
+
+    /**
+     * Moves one face of {@link #getTargetBox}. The area grows or shrinks with it, down to one block; a corner moves as it is.
+     */
+    static void moveFace(final Direction face, final Direction direction, final int amount) {
+        if (corner1 == null || corner2 == null) {
+            if (corner1 != null) {
+                corner1 = corner1.relative(direction, amount);
+            } else if (corner2 != null) {
+                corner2 = corner2.relative(direction, amount);
+            }
+            return;
         }
+        Part moved = selected;
+        if (moved == Part.WHOLE) {
+            // The corner that lies on this face.
+            final int ahead = (corner1.get(face.getAxis()) - corner2.get(face.getAxis())) * face.getAxisDirection().getStep();
+            final boolean shrinks = (direction == face ? amount : -amount) < 0;
+            if (ahead == 0 && shrinks) {
+                return;
+            }
+            moved = ahead > 0 ? Part.CORNER_1 : Part.CORNER_2;
+        }
+        setCorner(moved, getCorner(moved).relative(direction, amount));
     }
 
     public static void clear() {

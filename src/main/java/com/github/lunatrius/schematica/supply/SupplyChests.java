@@ -10,6 +10,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.RandomizableContainer;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -17,6 +18,7 @@ import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.capabilities.Capabilities;
@@ -46,6 +48,7 @@ final class SupplyChests {
     private static final Map<ServerPlayer, Integer> LAST_TOGGLE = new WeakHashMap<>();
     private static final Map<ServerPlayer, Integer> LAST_QUERY = new WeakHashMap<>();
     private static final Map<ServerPlayer, Integer> LAST_TAKE = new WeakHashMap<>();
+    private static final Map<ServerPlayer, Integer> LAST_TELEPORT = new WeakHashMap<>();
 
     private SupplyChests() {}
 
@@ -114,6 +117,47 @@ final class SupplyChests {
             }
         }
         sendStatus(player);
+    }
+
+    /** For players who could use /tp as well, and only to their own chests. */
+    static void teleport(final ServerPlayer player, final BlockPos pos) {
+        if (!isAllowed(player) || isTooSoon(LAST_TELEPORT, player) || !player.hasPermissions(SupplyNetwork.TELEPORT_PERMISSION) || !load(player).contains(pos)) {
+            return;
+        }
+        final ServerLevel level = player.serverLevel();
+        final Vec3 spot = standingSpot(player, level, pos);
+        if (spot == null) {
+            tell(player, Component.translatable("schematica.message.supplyNoSpace", pos.toShortString()));
+            return;
+        }
+        final Vec3 way = pos.getCenter().subtract(spot.add(0, player.getEyeHeight(), 0));
+        player.stopRiding();
+        player.teleportTo(level, spot.x, spot.y, spot.z, (float) Math.toDegrees(Math.atan2(-way.x, way.z)),
+                (float) Math.toDegrees(-Math.atan2(way.y, way.horizontalDistance())));
+        player.setDeltaMovement(Vec3.ZERO);
+        player.resetFallDistance();
+        sendStatus(player);
+    }
+
+    /** Beside the chest or on it, with solid ground and room for the player. This also loads the chunk. */
+    @Nullable
+    private static Vec3 standingSpot(final ServerPlayer player, final ServerLevel level, final BlockPos pos) {
+        final List<BlockPos> spots = new ArrayList<>();
+        for (final int height : new int[] { 0, -1, 1 }) {
+            Direction.Plane.HORIZONTAL.forEach(side -> spots.add(pos.relative(side).above(height)));
+            if (height == 0) {
+                spots.add(pos.above());
+            }
+        }
+        for (final BlockPos feet : spots) {
+            final Vec3 spot = Vec3.atBottomCenterOf(feet);
+            final AABB body = player.getDimensions(Pose.STANDING).makeBoundingBox(spot);
+            if (!level.getBlockState(feet.below()).getCollisionShape(level, feet.below()).isEmpty() && level.noCollision(player, body)
+                    && !level.containsAnyLiquid(body) && level.getWorldBorder().isWithinBounds(feet)) {
+                return spot;
+            }
+        }
+        return null;
     }
 
     private static void sendStatus(final ServerPlayer player) {

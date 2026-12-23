@@ -22,12 +22,13 @@ public final class KeyBindings {
     public static final KeyMapping PRINTER_TOGGLE = unbound("printerToggle");
     public static final KeyMapping MATERIALS = key("materials", GLFW.GLFW_KEY_KP_3);
     public static final KeyMapping SWAP = unbound("swap");
+    public static final KeyMapping CHESTS = unbound("chests");
     public static final KeyMapping MOVE_HERE = unbound("moveHere");
     public static final KeyMapping PICK_BLOCK = new KeyMapping("schematica.key.pickBlock", KeyConflictContext.IN_GAME,
             KeyModifier.SHIFT, InputConstants.Type.MOUSE, GLFW.GLFW_MOUSE_BUTTON_MIDDLE, CATEGORY);
 
     private static final List<KeyMapping> ALL = List.of(LOAD, SAVE, CONTROL, LAYER_INC, LAYER_DEC, LAYER_TOGGLE,
-            RENDER_TOGGLE, PRINTER_TOGGLE, MATERIALS, SWAP, MOVE_HERE, PICK_BLOCK);
+            RENDER_TOGGLE, PRINTER_TOGGLE, MATERIALS, SWAP, CHESTS, MOVE_HERE, PICK_BLOCK);
 
     private KeyBindings() {}
 

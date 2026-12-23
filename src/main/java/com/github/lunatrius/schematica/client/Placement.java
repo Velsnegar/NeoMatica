@@ -13,6 +13,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.phys.AABB;
 
 import javax.annotation.Nullable;
 import java.util.Collections;
@@ -89,6 +90,10 @@ public final class Placement {
 
     public BlockPos getOrigin() {
         return this.origin;
+    }
+
+    public AABB getBounds() {
+        return AABB.encapsulatingFullBlocks(this.origin, this.origin.offset(this.schematic.getSize()).offset(-1, -1, -1));
     }
 
     public LayerMode getLayerMode() {

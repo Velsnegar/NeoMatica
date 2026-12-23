@@ -21,6 +21,8 @@ import java.util.function.Consumer;
 /** Packets for supply chests. Optional, so that both sides can still play with someone who lacks the mod. */
 public final class SupplyNetwork {
     private static final StreamCodec<RegistryFriendlyByteBuf, Item> ITEM = ByteBufCodecs.registry(Registries.ITEM);
+    /** The same as for /tp. */
+    public static final int TELEPORT_PERMISSION = 2;
     /** Set by the client. */
     public static Consumer<Status> statusHandler = status -> {};
 
@@ -59,6 +61,17 @@ public final class SupplyNetwork {
         }
     }
 
+    /** Asks to be teleported to a linked chest. */
+    public record Teleport(BlockPos pos) implements CustomPacketPayload {
+        public static final Type<Teleport> TYPE = payloadType("supply_teleport");
+        static final StreamCodec<ByteBuf, Teleport> CODEC = BlockPos.STREAM_CODEC.map(Teleport::new, Teleport::pos);
+
+        @Override
+        public Type<Teleport> type() {
+            return TYPE;
+        }
+    }
+
     /** The linked chests of this dimension, and what those in range contain. */
     public record Status(List<BlockPos> chests, Map<Item, Integer> items) implements CustomPacketPayload {
         public static final Type<Status> TYPE = payloadType("supply_status");
@@ -81,6 +94,7 @@ public final class SupplyNetwork {
                 .playToServer(Toggle.TYPE, Toggle.CODEC, (payload, context) -> SupplyChests.toggle((ServerPlayer) context.player(), payload.pos()))
                 .playToServer(Query.TYPE, Query.CODEC, (payload, context) -> SupplyChests.query((ServerPlayer) context.player()))
                 .playToServer(Take.TYPE, Take.CODEC, (payload, context) -> SupplyChests.take((ServerPlayer) context.player(), payload.item()))
+                .playToServer(Teleport.TYPE, Teleport.CODEC, (payload, context) -> SupplyChests.teleport((ServerPlayer) context.player(), payload.pos()))
                 .playToClient(Status.TYPE, Status.CODEC, (payload, context) -> statusHandler.accept(payload));
     }
 }
