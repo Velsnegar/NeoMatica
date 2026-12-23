@@ -353,11 +353,13 @@ class SchematicReaderTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "SCHEMATIC_FILE", matches = ".+")
     void realFile() throws IOException {
-        final long start = System.nanoTime();
-        final LoadedSchematic loaded = SchematicReader.read(Path.of(System.getenv("SCHEMATIC_FILE")), DataFixers.getDataFixer());
-        final Schematic s = loaded.schematic();
-        System.out.printf("REAL size=%s blocks=%d blockEntities=%d entities=%d unknown=%s ms=%d%n", s.getSize(), s.countBlocks(),
-                s.getBlockEntities().size(), s.getEntities().size(), loaded.unknownBlocks(), (System.nanoTime() - start) / 1_000_000);
-        assertTrue(s.countBlocks() > 0);
+        for (final String file : System.getenv("SCHEMATIC_FILE").split(";")) {
+            final long start = System.nanoTime();
+            final LoadedSchematic loaded = SchematicReader.read(Path.of(file), DataFixers.getDataFixer());
+            final Schematic s = loaded.schematic();
+            System.out.printf("REAL size=%s blocks=%d blockEntities=%d entities=%d unknown=%s ms=%d%n", s.getSize(), s.countBlocks(),
+                    s.getBlockEntities().size(), s.getEntities().size(), loaded.unknownBlocks(), (System.nanoTime() - start) / 1_000_000);
+            assertTrue(s.countBlocks() > 0);
+        }
     }
 }

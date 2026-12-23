@@ -4,6 +4,7 @@ import com.github.lunatrius.schematica.client.gui.ControlScreen;
 import com.github.lunatrius.schematica.client.gui.LoadScreen;
 import com.github.lunatrius.schematica.client.gui.MaterialsScreen;
 import com.github.lunatrius.schematica.client.gui.SaveScreen;
+import com.github.lunatrius.schematica.client.printer.CreativePaste;
 import com.github.lunatrius.schematica.client.printer.Printer;
 import com.github.lunatrius.schematica.client.render.SchematicRenderer;
 import com.github.lunatrius.schematica.client.render.SelectionRenderer;
@@ -35,6 +36,8 @@ final class ClientEvents {
         NeoForge.EVENT_BUS.addListener(ToolHandler::onScroll);
         NeoForge.EVENT_BUS.addListener(ToolHandler::onRenderGui);
         NeoForge.EVENT_BUS.addListener(Printer::onScreenOpening);
+        NeoForge.EVENT_BUS.addListener(CreativePaste::onServerTick);
+        NeoForge.EVENT_BUS.addListener(CreativePaste::onServerStopping);
         Supplies.register();
     }
 

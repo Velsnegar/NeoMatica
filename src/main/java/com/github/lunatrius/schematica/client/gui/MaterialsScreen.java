@@ -65,7 +65,8 @@ public class MaterialsScreen extends Screen {
     @Override
     protected void init() {
         if (this.placement != null) {
-            this.placement.getMaterials().countPlaced(this.placement);
+            this.placement.getMaterials().startCounting();
+            this.placement.getMaterials().continueCounting(this.placement, 50_000_000);
             Supplies.query();
         }
         this.list = addRenderableWidget(new ItemList(this.minecraft, this.width, this.height - 84, 32));
@@ -102,13 +103,17 @@ public class MaterialsScreen extends Screen {
 
     @Override
     public void tick() {
-        // Counting looks at every block, so do it less often for huge schematics.
-        if (this.placement != null && ++this.ticks % REFRESH_TICKS == 0) {
-            Supplies.query();
-            final long volume = (long) this.placement.getSchematic().getWidth() * this.placement.getSchematic().getHeight() * this.placement.getSchematic().getLength();
-            if (this.ticks % (REFRESH_TICKS * (1 + volume / 500_000)) == 0) {
-                this.placement.getMaterials().countPlaced(this.placement);
+        if (this.placement == null) {
+            return;
+        }
+        final Materials materials = this.placement.getMaterials();
+        if (materials.isCounting()) {
+            if (materials.continueCounting(this.placement, 10_000_000)) {
+                this.list.fill();
             }
+        } else if (++this.ticks % REFRESH_TICKS == 0) {
+            Supplies.query();
+            materials.startCounting();
         }
     }
 

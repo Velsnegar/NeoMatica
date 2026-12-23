@@ -12,17 +12,19 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 
 /** Reads schematic files. The format is chosen by content, as in the original mod, not by file extension. */
 public final class SchematicReader {
     private static final long MAX_NBT_BYTES = 1L << 30;
+    private static final List<String> EXTENSIONS = List.of(".schematic", ".nbt", ".litematic", ".schem");
 
     private SchematicReader() {}
 
     public static boolean isSchematicFile(final Path path) {
         final String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
-        return name.endsWith(".schematic") || name.endsWith(".nbt");
+        return EXTENSIONS.stream().anyMatch(name::endsWith);
     }
 
     public static LoadedSchematic read(final Path path, final DataFixer fixer) throws IOException {
@@ -39,6 +41,15 @@ public final class SchematicReader {
         }
         if (tag.contains("size", Tag.TAG_LIST) && tag.contains("blocks", Tag.TAG_LIST)) {
             return StructureFormat.read(tag, fixer);
+        }
+        if (tag.contains("Regions", Tag.TAG_COMPOUND)) {
+            return LitematicaFormat.read(tag, fixer);
+        }
+        if (SpongeFormat.matches(tag)) {
+            return SpongeFormat.read(tag, fixer);
+        }
+        if (SpongeFormat.matches(tag.getCompound("Schematic"))) { // since version 3
+            return SpongeFormat.read(tag.getCompound("Schematic"), fixer);
         }
         throw new UnsupportedFormatException("unknown");
     }

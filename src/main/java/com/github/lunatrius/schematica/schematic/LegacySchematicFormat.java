@@ -1,10 +1,7 @@
 package com.github.lunatrius.schematica.schematic;
 
-import com.github.lunatrius.schematica.Schematica;
-import com.mojang.datafixers.DSL;
 import com.mojang.datafixers.DataFixer;
 import com.mojang.serialization.Dynamic;
-import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
@@ -90,8 +87,8 @@ final class LegacySchematicFormat {
 
         final ListTag entities = tag.getList("Entities", Tag.TAG_COMPOUND);
         for (int i = 0; i < entities.size(); i++) {
-            final CompoundTag entity = update(fixer, References.ENTITY, entities.getCompound(i),
-                    versionOf(entities.getCompound(i)), currentVersion());
+            final CompoundTag entity = Upgrade.update(fixer, References.ENTITY, entities.getCompound(i),
+                    versionOf(entities.getCompound(i)), Upgrade.currentVersion());
             if (entity != null) {
                 schematic.addEntity(entity);
             }
@@ -135,7 +132,7 @@ final class LegacySchematicFormat {
         final ListTag list = tag.getList("TileEntities", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
             final CompoundTag original = list.getCompound(i);
-            final CompoundTag tile = update(fixer, References.BLOCK_ENTITY, original, versionOf(original), LEGACY_VERSION);
+            final CompoundTag tile = Upgrade.update(fixer, References.BLOCK_ENTITY, original, versionOf(original), LEGACY_VERSION);
             if (tile != null) {
                 final int y = tile.getInt("y");
                 tile.putInt("y", y & 255);
@@ -226,14 +223,14 @@ final class LegacySchematicFormat {
 
     private static BlockState toBlockState(final DataFixer fixer, final CompoundTag entry) {
         final Tag updated = fixer.update(References.BLOCK_STATE, new Dynamic<Tag>(NbtOps.INSTANCE, entry),
-                FLATTENED_VERSION, currentVersion()).getValue();
+                FLATTENED_VERSION, Upgrade.currentVersion()).getValue();
         return NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), (CompoundTag) updated);
     }
 
     private static void copyBlockEntities(final DataFixer fixer, final Schematic schematic, final CompoundTag level, final int baseY) {
         final ListTag tiles = level.getList("TileEntities", Tag.TAG_COMPOUND);
         for (int i = 0; i < tiles.size(); i++) {
-            final CompoundTag tile = update(fixer, References.BLOCK_ENTITY, tiles.getCompound(i), FLATTENED_VERSION, currentVersion());
+            final CompoundTag tile = Upgrade.update(fixer, References.BLOCK_ENTITY, tiles.getCompound(i), FLATTENED_VERSION, Upgrade.currentVersion());
             if (tile != null) {
                 tile.putInt("y", tile.getInt("y") + baseY);
                 final BlockPos pos = new BlockPos(tile.getInt("x"), tile.getInt("y"), tile.getInt("z"));
@@ -242,19 +239,5 @@ final class LegacySchematicFormat {
                 }
             }
         }
-    }
-
-    /** One broken chest should not make the whole schematic unreadable, so failures only skip the tag. */
-    private static CompoundTag update(final DataFixer fixer, final DSL.TypeReference type, final CompoundTag tag, final int from, final int to) {
-        try {
-            return (CompoundTag) fixer.update(type, new Dynamic<Tag>(NbtOps.INSTANCE, tag.copy()), from, to).getValue();
-        } catch (final RuntimeException e) {
-            Schematica.LOGGER.error("Skipping {} that could not be upgraded: {}", type.typeName(), tag.getString("id"), e);
-            return null;
-        }
-    }
-
-    private static int currentVersion() {
-        return SharedConstants.getCurrentVersion().getDataVersion().getVersion();
     }
 }

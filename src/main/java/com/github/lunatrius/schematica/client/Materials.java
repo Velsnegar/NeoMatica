@@ -14,15 +14,17 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.fml.loading.FMLPaths;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -45,16 +47,16 @@ public final class Materials {
 
     private final String name;
     private final Map<Item, Integer> required = new HashMap<>();
-    private final Map<Item, Integer> placed = new HashMap<>();
+    private Map<Item, Integer> placed = new HashMap<>();
+    /** The next results, while they are being counted. */
+    @Nullable
+    private Map<Item, Integer> counting;
+    private int column;
     private final EnumMap<Mark, TreeSet<String>> marks = new EnumMap<>(Mark.class);
 
     Materials(final String name, final Schematic schematic) {
         this.name = name;
-        final Map<BlockState, Integer> states = new IdentityHashMap<>();
-        for (final BlockPos pos : BlockPos.betweenClosed(0, 0, 0, schematic.getWidth() - 1, schematic.getHeight() - 1, schematic.getLength() - 1)) {
-            states.merge(schematic.getBlockState(pos), 1, Integer::sum);
-        }
-        states.forEach((state, amount) -> PrintRules.cost(state).forEach((item, count) -> this.required.merge(item, count * amount, Integer::sum)));
+        schematic.countStates().forEach((state, amount) -> PrintRules.cost(state).forEach((item, count) -> this.required.merge(item, count * amount, Integer::sum)));
 
         final EnumMap<Mark, TreeSet<String>> saved = readFile().get(name);
         for (final Mark mark : Mark.values()) {
@@ -70,7 +72,7 @@ public final class Materials {
         return this.required.getOrDefault(item, 0);
     }
 
-    /** As of the last {@link #countPlaced}. */
+    /** As of the last complete count. */
     public int getPlaced(final Item item) {
         return this.placed.getOrDefault(item, 0);
     }
@@ -99,18 +101,52 @@ public final class Materials {
         return stack.is(item) && stack.getComponentsPatch().isEmpty();
     }
 
-    /** Looks at every block, so not for every tick. */
-    public void countPlaced(final Placement placement) {
-        this.placed.clear();
-        final Minecraft minecraft = Minecraft.getInstance();
+    /** Begins to look for what is already placed. The last results stay until the new ones are complete. */
+    public void startCounting() {
+        this.counting = new HashMap<>();
+        this.column = 0;
+    }
+
+    public boolean isCounting() {
+        return this.counting != null;
+    }
+
+    /** Looks at every block, so it stops when the time is up. Returns true when it completed the results. */
+    public boolean continueCounting(final Placement placement, final long nanos) {
+        if (this.counting == null) {
+            return false;
+        }
+        final long deadline = System.nanoTime() + nanos;
+        final Level level = Minecraft.getInstance().level;
         final Schematic schematic = placement.getSchematic();
+        final BlockPos origin = placement.getOrigin();
+        final int width = schematic.getWidth();
+        final BlockPos.MutableBlockPos local = new BlockPos.MutableBlockPos();
         final BlockPos.MutableBlockPos world = new BlockPos.MutableBlockPos();
-        for (final BlockPos pos : BlockPos.betweenClosed(0, 0, 0, schematic.getWidth() - 1, schematic.getHeight() - 1, schematic.getLength() - 1)) {
-            final BlockState expected = schematic.getBlockState(pos);
-            if (!expected.isAir() && PrintRules.distance(PrintRules.target(expected), minecraft.level.getBlockState(world.setWithOffset(pos, placement.getOrigin()))) == 0) {
-                PrintRules.cost(expected).forEach((item, count) -> this.placed.merge(item, count, Integer::sum));
+        for (; this.column < width * schematic.getLength(); this.column++) {
+            if (System.nanoTime() > deadline) {
+                return false;
+            }
+            local.set(this.column % width, 0, this.column / width);
+            world.setWithOffset(local, origin);
+            if (!level.hasChunk(world.getX() >> 4, world.getZ() >> 4)) {
+                continue; // too far away to know
+            }
+            final LevelChunk chunk = level.getChunk(world.getX() >> 4, world.getZ() >> 4);
+            for (int y = 0; y < schematic.getHeight(); y++) {
+                final BlockState expected = schematic.getBlockState(local.setY(y));
+                if (expected.isAir()) {
+                    continue;
+                }
+                final BlockState actual = chunk.getBlockState(world.setY(origin.getY() + y));
+                if (expected == actual || PrintRules.distance(PrintRules.target(expected), actual) == 0) {
+                    PrintRules.cost(expected).forEach((item, count) -> this.counting.merge(item, count, Integer::sum));
+                }
             }
         }
+        this.placed = this.counting;
+        this.counting = null;
+        return true;
     }
 
     public boolean has(final Mark mark, final Item item) {

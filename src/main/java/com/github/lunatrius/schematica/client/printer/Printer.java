@@ -11,6 +11,7 @@ import com.github.lunatrius.schematica.config.ServerConfig;
 import com.github.lunatrius.schematica.mixin.SignEditScreenAccessor;
 import com.github.lunatrius.schematica.schematic.BlockComparison;
 import com.github.lunatrius.schematica.schematic.PrintRules;
+import com.github.lunatrius.schematica.schematic.Schematic;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
@@ -61,6 +62,9 @@ import java.util.Map;
  */
 public final class Printer {
     private static final int SCAN_INTERVAL = 5;
+    /** Layers with more blocks than this per tick are looked at less often. */
+    private static final int BLOCKS_PER_SCAN_TICK = 2000;
+    private static final long SCAN_NANOS = 15_000_000;
     /** After this long, try again what could not be placed; its neighbours may have changed. */
     private static final int UNSOLVED_TICKS = 600;
     private static final int MAX_ATTEMPTS_PER_TICK = 12;
@@ -106,7 +110,9 @@ public final class Printer {
     public static void toggle() {
         final LocalPlayer player = Minecraft.getInstance().player;
         final Placement placement = ClientSchematic.get();
-        if (enabled) {
+        if (CreativePaste.isRunning()) {
+            CreativePaste.cancel();
+        } else if (enabled) {
             stop();
             player.displayClientMessage(Component.translatable("schematica.message.togglePrinter", Component.translatable("schematica.gui.off")), true);
         } else if (placement == null) {
@@ -151,7 +157,8 @@ public final class Printer {
             Supplies.query();
         }
         final boolean layered = !player.getAbilities().instabuild && ClientConfig.LAYER_BY_LAYER.get();
-        if (tick % SCAN_INTERVAL == 0) {
+        final Schematic schematic = placement.getSchematic();
+        if (tick % Math.max(SCAN_INTERVAL, schematic.getWidth() * schematic.getLength() / BLOCKS_PER_SCAN_TICK) == 0) {
             if (layered) {
                 updateLayer(minecraft.level, player, placement);
             } else {
@@ -172,6 +179,7 @@ public final class Printer {
                 layer = recheckedLayer;
             }
         }
+        final long deadline = System.nanoTime() + SCAN_NANOS;
         final int before = layer;
         final boolean worked = remaining > 0;
         while (true) {
@@ -181,6 +189,9 @@ public final class Printer {
             }
             if (layer + 1 < height) {
                 layer++;
+                if (System.nanoTime() > deadline) {
+                    break; // go on with the next scan
+                }
                 continue;
             }
             for (int y = 0; y < height; y++) {

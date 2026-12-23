@@ -17,6 +17,7 @@ import javax.annotation.Nullable;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /** The schematic the player is working with. Only touched from the client thread. */
@@ -25,6 +26,8 @@ public final class ClientSchematic {
     private static Placement current;
     /** Changes with every load or unload so that a slow, outdated load is dropped. */
     private static int generation;
+
+    private record Result(Map<String, Integer> unknown, int unknownCount, Placement placement, int blocks) {}
 
     private ClientSchematic() {}
 
@@ -55,7 +58,9 @@ public final class ClientSchematic {
         final int ticket = ++generation;
         CompletableFuture.supplyAsync(() -> {
             try {
-                return SchematicReader.read(path, minecraft.getFixerUpper());
+                final LoadedSchematic loaded = SchematicReader.read(path, minecraft.getFixerUpper());
+                // Also prepared here, because it counts every block.
+                return new Result(loaded.unknownBlocks(), loaded.unknownBlockCount(), new Placement(name, loaded.schematic()), loaded.schematic().countBlocks());
             } catch (final IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -72,22 +77,22 @@ public final class ClientSchematic {
         }, minecraft);
     }
 
-    private static void finishLoading(final String name, final LoadedSchematic loaded) {
-        final Schematic schematic = loaded.schematic();
+    private static void finishLoading(final String name, final Result result) {
+        final Schematic schematic = result.placement.getSchematic();
         Printer.stop();
-        current = new Placement(name, schematic);
+        current = result.placement;
         final Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player != null) {
             current.moveTo(minecraft.player);
         }
         SchematicRenderer.rebuild();
-        Schematica.LOGGER.info("Loaded {} ({}x{}x{}, {} blocks)", name, schematic.getWidth(), schematic.getHeight(), schematic.getLength(), schematic.countBlocks());
+        Schematica.LOGGER.info("Loaded {} ({}x{}x{}, {} blocks)", name, schematic.getWidth(), schematic.getHeight(), schematic.getLength(), result.blocks);
         tell(Component.translatable("schematica.message.loaded", name,
-                schematic.getWidth(), schematic.getHeight(), schematic.getLength(), schematic.countBlocks()));
-        if (!loaded.unknownBlocks().isEmpty()) {
-            Schematica.LOGGER.warn("Unknown blocks in {}: {}", name, loaded.unknownBlocks());
-            tell(Component.translatable("schematica.message.unknownBlocks", loaded.unknownBlockCount(),
-                    String.join(", ", loaded.unknownBlocks().keySet().stream().limit(5).toList())).withStyle(ChatFormatting.YELLOW));
+                schematic.getWidth(), schematic.getHeight(), schematic.getLength(), result.blocks));
+        if (!result.unknown.isEmpty()) {
+            Schematica.LOGGER.warn("Unknown blocks in {}: {}", name, result.unknown);
+            tell(Component.translatable("schematica.message.unknownBlocks", result.unknownCount,
+                    String.join(", ", result.unknown.keySet().stream().limit(5).toList())).withStyle(ChatFormatting.YELLOW));
         }
     }
 

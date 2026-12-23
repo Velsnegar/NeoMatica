@@ -22,6 +22,7 @@ import net.minecraft.world.level.block.state.properties.SlabType;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** What a block costs, and how close a placed block is to the one wanted. */
 public final class PrintRules {
@@ -37,6 +38,7 @@ public final class PrintRules {
             "facing", "axis", "half", "face", "rotation", "hanging", "orientation", "vertical_direction", "hinge", "attachment", "part", "type");
     private static final List<IntegerProperty> AMOUNTS = List.of(BlockStateProperties.CANDLES, BlockStateProperties.LAYERS,
             BlockStateProperties.PICKLES, BlockStateProperties.EGGS, BlockStateProperties.FLOWER_AMOUNT);
+    private static final Map<BlockState, Map<Item, Integer>> COSTS = new ConcurrentHashMap<>();
 
     private PrintRules() {}
 
@@ -47,6 +49,10 @@ public final class PrintRules {
 
     /** The items used up, or nothing for blocks that have no item or that come with another block. */
     public static Map<Item, Integer> cost(final BlockState original) {
+        return COSTS.computeIfAbsent(original, PrintRules::computeCost);
+    }
+
+    private static Map<Item, Integer> computeCost(final BlockState original) {
         final BlockState state = target(original);
         if (state.isAir() || state.getBlock() instanceof LiquidBlock
                 || state.getOptionalValue(BlockStateProperties.DOUBLE_BLOCK_HALF).orElse(null) == DoubleBlockHalf.UPPER

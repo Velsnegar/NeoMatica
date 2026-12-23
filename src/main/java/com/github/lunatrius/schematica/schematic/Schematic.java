@@ -6,10 +6,12 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -89,6 +91,19 @@ public class Schematic {
         return count;
     }
 
+    /** How often each state is used. */
+    public Map<BlockState, Integer> countStates() {
+        final Map<BlockState, Integer> counts = new IdentityHashMap<>();
+        int start = 0;
+        for (int i = 1; i <= this.blocks.length; i++) {
+            if (i == this.blocks.length || this.blocks[i] != this.blocks[start]) {
+                counts.merge(this.blocks[start], i - start, Integer::sum);
+                start = i;
+            }
+        }
+        return counts;
+    }
+
     public Map<BlockPos, CompoundTag> getBlockEntities() {
         return Collections.unmodifiableMap(this.blockEntities);
     }
@@ -96,6 +111,16 @@ public class Schematic {
     public void setBlockEntity(final BlockPos pos, final CompoundTag tag) {
         if (isInside(pos)) {
             this.blockEntities.put(pos.immutable(), tag);
+        }
+    }
+
+    /** For the readers: skips what could not be upgraded and what belongs to a block that does not exist here. */
+    void addUpgradedBlockEntity(final BlockPos pos, @Nullable final CompoundTag tag) {
+        if (tag != null && getBlockState(pos).hasBlockEntity()) {
+            tag.putInt("x", pos.getX());
+            tag.putInt("y", pos.getY());
+            tag.putInt("z", pos.getZ());
+            setBlockEntity(pos, tag);
         }
     }
 

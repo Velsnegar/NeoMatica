@@ -1,6 +1,10 @@
 # NeoMatica
 
 An unofficial port of [Schematica](https://github.com/Lunatrius/Schematica) by Lunatrius to NeoForge for Minecraft 1.21.1.
+
+Reads `.nbt` (structure blocks, Create), `.schematic` (Minecraft 1.12 and older), `.litematic` (Litematica) and
+`.schem` (WorldEdit, Sponge) files, and saves `.nbt`.
+
 See `NOTICE.md` for credits and licenses.
 
 ## Building

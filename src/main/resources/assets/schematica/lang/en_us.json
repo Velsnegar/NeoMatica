@@ -200,6 +200,7 @@
   "schematica.message.layerDone": "Layer %s finished",
   "schematica.message.printDone": "Print finished!",
   "schematica.message.printDoneExcept": "Print finished, except for %s blocks that are blocked or cannot be placed by the printer.",
+  "schematica.message.printProgress": "Printing: %s%%",
   "schematica.message.printPasted": "Printed %s blocks (%s were blocked by other blocks).",
   "schematica.message.printFailed": "Printing failed. See the log for details.",
   "schematica.message.printerDisabled": "This server does not allow the printer.",
