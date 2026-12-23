@@ -13,6 +13,9 @@ import net.minecraft.world.level.block.TripWireBlock;
 import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
+import net.minecraft.world.level.block.state.properties.EnumProperty;
+import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.block.state.properties.WallSide;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
@@ -25,10 +28,13 @@ import java.util.Map;
  * repairs its own old worlds by updating every block against its neighbours; this does the same inside a schematic.
  */
 final class NeighbourConnections {
+    private static final Map<Direction, EnumProperty<WallSide>> WALL_SIDES = Map.of(Direction.NORTH, WallBlock.NORTH_WALL,
+            Direction.EAST, WallBlock.EAST_WALL, Direction.SOUTH, WallBlock.SOUTH_WALL, Direction.WEST, WallBlock.WEST_WALL);
+
     private NeighbourConnections() {}
 
     static void apply(final Schematic schematic) {
-        final LevelAccessor level = view(schematic);
+        final LevelAccessor level = view(schematic, () -> {});
         // Walls look at the shape of the wall above, which is only right after a first pass.
         for (int pass = 0; pass < 2; pass++) {
             for (final BlockPos pos : BlockPos.betweenClosed(0, 0, 0,
@@ -48,7 +54,7 @@ final class NeighbourConnections {
         if (changed.isEmpty()) {
             return;
         }
-        final LevelAccessor level = view(schematic);
+        final LevelAccessor level = view(schematic, () -> {});
         final Map<Block, Boolean> connecting = new IdentityHashMap<>();
         for (int pass = 0; pass < 2; pass++) {
             for (final BlockPos pos : BlockPos.betweenClosed(0, 0, 0,
@@ -62,6 +68,31 @@ final class NeighbourConnections {
                 return;
             }
         }
+    }
+
+    /** After turning everything upside down: how high walls and redstone wires reach depends on what is above them. */
+    static void updateHeights(final Schematic schematic) {
+        final LevelAccessor level = view(schematic, () -> {});
+        for (final BlockPos pos : BlockPos.betweenClosed(0, 0, 0,
+                schematic.getWidth() - 1, schematic.getHeight() - 1, schematic.getLength() - 1)) {
+            final BlockState state = schematic.getBlockState(pos);
+            if (state.getBlock() instanceof WallBlock || state.getBlock() instanceof RedStoneWireBlock) {
+                connect(schematic, level, pos, state);
+                BlockState updated = schematic.getBlockState(pos);
+                // Keep connections to blocks that are not part of the schematic.
+                for (final Direction side : Direction.Plane.HORIZONTAL) {
+                    if (!schematic.isInside(pos.relative(side))) {
+                        updated = updated.getBlock() instanceof WallBlock ? copy(state, updated, WALL_SIDES.get(side))
+                                : copy(state, updated, RedStoneWireBlock.PROPERTY_BY_DIRECTION.get(side));
+                    }
+                }
+                schematic.setBlockState(pos, updated);
+            }
+        }
+    }
+
+    private static <T extends Comparable<T>> BlockState copy(final BlockState from, final BlockState to, final Property<T> property) {
+        return to.setValue(property, from.getValue(property));
     }
 
     private static boolean isNear(final Schematic schematic, final BitSet changed, final BlockPos pos) {
@@ -103,11 +134,22 @@ final class NeighbourConnections {
         }
     }
 
-    /** Shape updates only read blocks, so everything else a level can do stays unsupported. */
-    private static LevelAccessor view(final Schematic schematic) {
+    /**
+     * Shape updates only read blocks, so everything else a level can do stays unsupported.
+     *
+     * @param outside called when something outside of the schematic is read
+     */
+    static LevelAccessor view(final Schematic schematic, final Runnable outside) {
         final InvocationHandler handler = (proxy, method, args) -> switch (method.getName()) {
-            case "getBlockState" -> schematic.getBlockState((BlockPos) args[0]);
-            case "getFluidState" -> schematic.getBlockState((BlockPos) args[0]).getFluidState();
+            case "getBlockState", "getFluidState" -> {
+                final BlockPos pos = (BlockPos) args[0];
+                if (!schematic.isInside(pos)) {
+                    outside.run();
+                }
+                final BlockState state = schematic.getBlockState(pos);
+                yield method.getName().equals("getBlockState") ? state : state.getFluidState();
+            }
+            case "getRawBrightness" -> 10; // enough for crops, and dark enough for mushrooms
             case "getBlockEntity" -> null;
             case "getMinBuildHeight" -> 0;
             case "getHeight" -> schematic.getHeight();

@@ -91,6 +91,11 @@ public class Schematic {
         return true;
     }
 
+    void remove(final BlockPos pos) {
+        setBlockState(pos, Blocks.AIR.defaultBlockState());
+        this.blockEntities.remove(pos);
+    }
+
     /** @param entry holds the "Name" and maybe "Properties"; the same one can be used for many places */
     void setUnknownBlock(final BlockPos pos, final CompoundTag entry) {
         if (setBlockState(pos, Blocks.AIR.defaultBlockState())) {

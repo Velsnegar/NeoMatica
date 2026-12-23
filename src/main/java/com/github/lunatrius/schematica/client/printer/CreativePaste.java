@@ -14,6 +14,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.DoubleTag;
@@ -31,6 +32,7 @@ import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
@@ -329,7 +331,12 @@ public final class CreativePaste {
         tag.remove("UUID");
         tag.remove("Pos");
         if (tag.contains("TileX")) {
-            final BlockPos tile = BlockPos.containing(x, y, z);
+            BlockPos tile = BlockPos.containing(x, y, z);
+            if (tag.contains("facing")) {
+                // The centre of a painting with an even size is on the edge of the block that holds it.
+                final Vec3 side = Vec3.atLowerCornerOf(Direction.from2DDataValue(tag.getByte("facing")).getCounterClockWise().getNormal());
+                tile = BlockPos.containing(new Vec3(x, y - 0.25, z).subtract(side.scale(0.25)));
+            }
             tag.putInt("TileX", tile.getX());
             tag.putInt("TileY", tile.getY());
             tag.putInt("TileZ", tile.getZ());

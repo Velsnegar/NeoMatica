@@ -37,6 +37,7 @@ final class ClientEvents {
         NeoForge.EVENT_BUS.addListener(SelectionRenderer::onRenderStage);
         NeoForge.EVENT_BUS.addListener(ToolHandler::onMouseButton);
         NeoForge.EVENT_BUS.addListener(ToolHandler::onScroll);
+        NeoForge.EVENT_BUS.addListener(ToolHandler::onMovementInput);
         NeoForge.EVENT_BUS.addListener(ToolHandler::onRenderGui);
         NeoForge.EVENT_BUS.addListener(Printer::onScreenOpening);
         NeoForge.EVENT_BUS.addListener(CreativePaste::onServerTick);

@@ -8,6 +8,7 @@ import com.github.lunatrius.schematica.schematic.SchematicTransform;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
@@ -23,10 +24,11 @@ import java.util.Map;
 public final class Placement {
     private final String name;
     private final Materials materials;
-    /** As it was loaded. The one in use is made from this by exchanging blocks, then mirroring, then turning. */
+    /** As it was loaded. The one in use is made from this by exchanging blocks, then mirroring, then turning it upside down, then turning. */
     private final Schematic original;
     private final Map<String, Block> swaps;
     private boolean mirrored;
+    private boolean upsideDown;
     private int turns;
     private Schematic schematic;
     private BlockPos origin = BlockPos.ZERO;
@@ -68,16 +70,27 @@ public final class Placement {
             this.swaps.put(source, target);
         }
         SwapStore.write(this.name, this.swaps);
+        remake();
+    }
 
+    /** Returns how many blocks were left out because they would fall off upside down. */
+    private int remake() {
         Schematic result = BlockSwaps.apply(this.original, this.swaps);
         if (this.mirrored) {
             result = SchematicTransform.mirror(result, Direction.Axis.X);
+        }
+        int lost = 0;
+        if (this.upsideDown) {
+            final int before = result.countBlocks();
+            result = SchematicTransform.mirror(result, Direction.Axis.Y);
+            lost = before - result.countBlocks();
         }
         for (int i = 0; i < this.turns; i++) {
             result = SchematicTransform.rotate(result);
         }
         this.materials.update(result);
         replace(result);
+        return lost;
     }
 
     public Schematic getSchematic() {
@@ -142,7 +155,20 @@ public final class Placement {
 
     /** Swaps left and right as seen by the player. */
     public void mirror(final Player player) {
-        final Direction.Axis axis = player.getDirection().getClockWise().getAxis();
+        mirror(player.getDirection().getClockWise().getAxis());
+    }
+
+    /** Swaps both ends of an axis of the world. Doing it again takes it back. */
+    public void mirror(final Direction.Axis axis) {
+        if (axis == Direction.Axis.Y) {
+            this.upsideDown = !this.upsideDown;
+            final int lost = remake();
+            final Player player = Minecraft.getInstance().player;
+            if (lost > 0 && player != null) {
+                player.displayClientMessage(Component.translatable("schematica.message.unsupported", lost), true);
+            }
+            return;
+        }
         // Mirroring a turned building is the same as turning the mirrored one the other way. Mirroring along Z is
         // the same as along X and half a turn.
         this.mirrored = !this.mirrored;

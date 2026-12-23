@@ -18,6 +18,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import org.lwjgl.glfw.GLFW;
 
@@ -31,7 +32,11 @@ public final class ToolHandler {
 
     public enum Mode { SELECT_AREA, MOVE_SCHEMATIC, LINK_CHESTS }
 
+    private static final int HOVER_TICKS = 40;
+
     private static Mode mode = Mode.SELECT_AREA;
+    /** How much longer the player stays at the same height. */
+    private static int hoverTicks;
 
     private ToolHandler() {}
 
@@ -67,15 +72,15 @@ public final class ToolHandler {
     }
 
     static void onScroll(final InputEvent.MouseScrollingEvent event) {
-        if (isActive() && scroll(event.getScrollDeltaY() + event.getScrollDeltaX(), Screen.hasControlDown(), Screen.hasAltDown())) {
+        if (isActive() && scroll(event.getScrollDeltaY() + event.getScrollDeltaX(), Screen.hasControlDown(), Screen.hasAltDown(), Screen.hasShiftDown())) {
             event.setCanceled(true);
         }
     }
 
     /** Returns false if the wheel should do what it normally does. */
-    static boolean scroll(final double delta, final boolean control, final boolean alt) {
+    static boolean scroll(final double delta, final boolean control, final boolean alt, final boolean shift) {
         final LocalPlayer player = Minecraft.getInstance().player;
-        if (player == null || delta == 0 || !control && !alt) {
+        if (player == null || delta == 0 || !control && !alt && !shift) {
             return false;
         }
         if (control) {
@@ -85,33 +90,60 @@ public final class ToolHandler {
             }
             return true;
         }
-        return push(player, delta > 0 ? 1 : -1);
+        return onFace(player, alt, delta > 0 ? 1 : -1);
     }
 
     /**
      * Pushes the face under the crosshair away, or pulls it closer. The schematic goes with it, the area changes its size.
-     * Returns false if there is none.
+     * Without push, the schematic is mirrored at that face instead. Returns false if there is nothing to do.
      */
-    private static boolean push(final LocalPlayer player, final int amount) {
+    private static boolean onFace(final LocalPlayer player, final boolean push, final int amount) {
         if (mode == Mode.LINK_CHESTS) {
             return false;
         }
-        final Vec3 eye = player.getEyePosition();
-        final Vec3 view = player.getViewVector(1);
-        // Only what the player can see: the selection is not drawn while the schematic is being moved.
-        final AABB area = mode == Mode.SELECT_AREA ? AreaSelection.getTargetBox() : null;
-        final FaceTarget onArea = area == null ? null : FaceTarget.find(area, eye, view, RANGE);
+        final FaceTarget onArea = areaFace(player);
+        final FaceTarget onSchematic = schematicFace(player, onArea);
         final Placement placement = ClientSchematic.get();
-        final FaceTarget onSchematic = placement == null || !placement.isVisible() || !placement.isHere() ? null
-                : FaceTarget.find(placement.getBounds(), eye, view, RANGE);
-        if (onArea != null && (onSchematic == null || onArea.distance() <= onSchematic.distance())) {
-            AreaSelection.moveFace(onArea.face(), onArea.away(), amount);
+        if (onSchematic != null && !push) {
+            placement.mirror(onSchematic.face().getAxis());
+            hoverTicks = HOVER_TICKS;
         } else if (onSchematic != null) {
             placement.setOrigin(placement.getOrigin().relative(onSchematic.away(), amount));
+        } else if (onArea != null && push) {
+            AreaSelection.moveFace(onArea.face(), onArea.away(), amount);
         } else {
             return false;
         }
         return true;
+    }
+
+    /** Only what the player can see: the selection is not drawn while the schematic is being moved. */
+    @Nullable
+    private static FaceTarget areaFace(final LocalPlayer player) {
+        final AABB area = mode == Mode.SELECT_AREA ? AreaSelection.getTargetBox() : null;
+        return area == null ? null : FaceTarget.find(area, player.getEyePosition(), player.getViewVector(1), RANGE);
+    }
+
+    /** @param onArea what is in front of the schematic if it is nearer */
+    @Nullable
+    private static FaceTarget schematicFace(final LocalPlayer player, @Nullable final FaceTarget onArea) {
+        final Placement placement = ClientSchematic.get();
+        final FaceTarget face = placement == null || !placement.isVisible() || !placement.isHere() ? null
+                : FaceTarget.find(placement.getBounds(), player.getEyePosition(), player.getViewVector(1), RANGE);
+        return face == null || onArea != null && onArea.distance() <= face.distance() ? null : face;
+    }
+
+    /**
+     * The key for mirroring also makes a flying player sink, which would take the top out of sight. So it does not for a
+     * moment while a face of the schematic is under the crosshair.
+     */
+    static void onMovementInput(final MovementInputUpdateEvent event) {
+        if (!event.getInput().shiftKeyDown || !(event.getEntity() instanceof LocalPlayer player) || !player.getAbilities().flying) {
+            hoverTicks = HOVER_TICKS;
+        } else if (hoverTicks > 0 && isActive() && mode != Mode.LINK_CHESTS && schematicFace(player, areaFace(player)) != null) {
+            hoverTicks--;
+            event.getInput().shiftKeyDown = false;
+        }
     }
 
     private static void primary() {
@@ -247,6 +279,8 @@ public final class ToolHandler {
             lines.add(placement == null ? Component.translatable("schematica.gui.noschematic") : position("origin", placement.getOrigin()));
             lines.add(hint("hint.place"));
             lines.add(hint("hint.turn"));
+            final FaceTarget face = schematicFace(Minecraft.getInstance().player, null);
+            lines.add(hint(face == null ? "hint.mirror" : "hint.mirror." + face.face().getAxis().getName()));
         }
         if (mode != Mode.LINK_CHESTS) {
             lines.add(hint("hint.nudge"));

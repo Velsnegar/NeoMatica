@@ -54,8 +54,11 @@ public class ControlScreen extends ModScreen {
             this.placement.rotate();
             updateFields();
         }));
-        addRenderableWidget(new UiButton(right, this.y + 33, half(), 18, Component.translatable("schematica.gui.flip"),
+        final int quarter = (half() - GAP) / 2;
+        addRenderableWidget(new UiButton(right, this.y + 33, quarter, 18, Component.translatable("schematica.gui.flip"),
                 () -> this.placement.mirror(this.minecraft.player)));
+        addRenderableWidget(new UiButton(right + half() - quarter, this.y + 33, quarter, 18, Component.translatable("schematica.gui.turnover"),
+                () -> this.placement.mirror(Direction.Axis.Y)).tooltip(Component.translatable("schematica.gui.turnover.tooltip")));
         final UiButton[] visibility = new UiButton[1];
         visibility[0] = addRenderableWidget(new UiButton(right, this.y + 54, half(), 18, visibilityText(), () -> {
             this.placement.toggleVisible();
