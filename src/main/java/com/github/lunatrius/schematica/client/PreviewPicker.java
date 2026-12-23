@@ -50,7 +50,7 @@ final class PreviewPicker {
     private static BlockHitResult clipPreview(final double range) {
         final Minecraft minecraft = Minecraft.getInstance();
         final Placement placement = ClientSchematic.get();
-        if (placement == null || !placement.isVisible() || minecraft.level == null || minecraft.player == null) {
+        if (placement == null || !placement.isVisible() || !placement.isHere() || minecraft.level == null || minecraft.player == null) {
             return null;
         }
         final BlockHitResult hit = clip(new SchematicView(minecraft.level, placement), minecraft.player, range);

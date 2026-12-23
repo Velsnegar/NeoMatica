@@ -16,10 +16,6 @@ public final class ServerConfig {
     public static final ModConfigSpec.BooleanValue LOAD_ENABLED = BUILDER
             .comment("Allow players to load schematics.")
             .translation(LANG + "loadEnabled").define("loadEnabled", true);
-    public static final ModConfigSpec.IntValue PLAYER_QUOTA_KILOBYTES = BUILDER
-            .comment("Amount of storage provided per-player for schematics on the server.")
-            .translation(LANG + "playerQuotaKilobytes").defineInRange("playerQuotaKilobytes", 8192, 0, Integer.MAX_VALUE);
-
     public static final ModConfigSpec.BooleanValue SUPPLY_ENABLED = BUILDER
             .comment("Allow players to link chests that supply the printer.")
             .translation(LANG + "supplyEnabled").define("supplyEnabled", true);

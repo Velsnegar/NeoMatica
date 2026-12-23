@@ -56,7 +56,9 @@ class BlockPickerScreen extends ModScreen {
 
     private static int similarity(final List<String> wanted, final List<String> words) {
         // The last word usually says what it is.
-        return (int) words.stream().filter(wanted::contains).count() + (wanted.getLast().equals(words.getLast()) ? 2 : 0);
+        // An unknown block from a strange file may have no words at all.
+        return (int) words.stream().filter(wanted::contains).count()
+                + (!wanted.isEmpty() && !words.isEmpty() && wanted.getLast().equals(words.getLast()) ? 2 : 0);
     }
 
     @Override

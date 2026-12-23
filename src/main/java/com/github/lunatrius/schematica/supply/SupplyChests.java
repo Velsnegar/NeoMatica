@@ -9,6 +9,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.RandomizableContainer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -26,6 +27,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,19 +35,23 @@ import java.util.WeakHashMap;
 
 /**
  * Server side of the supply chests. A chest can only be linked by a player who could open it right then; after that the
- * server moves items from it on request while the player stays in range.
+ * server moves items from it on request while the player stays in range. Each time it asks again whether the player may
+ * open it.
  */
 final class SupplyChests {
     private static final int MAX_CHESTS = 64;
     private static final int MIN_TICKS_BETWEEN_REQUESTS = 4;
     private static final String TAG = "schematica:supply_chests";
-    private static final Map<ServerPlayer, Integer> LAST_REQUEST = new WeakHashMap<>();
+    /** Counted separately, so that asking for the contents does not cost the player an item. */
+    private static final Map<ServerPlayer, Integer> LAST_TOGGLE = new WeakHashMap<>();
+    private static final Map<ServerPlayer, Integer> LAST_QUERY = new WeakHashMap<>();
+    private static final Map<ServerPlayer, Integer> LAST_TAKE = new WeakHashMap<>();
 
     private SupplyChests() {}
 
     static void toggle(final ServerPlayer player, final BlockPos clicked) {
         final ServerLevel level = player.serverLevel();
-        if (!isAllowed(player) || !player.canInteractWithBlock(clicked, 1) || !level.isLoaded(clicked)) {
+        if (!isAllowed(player) || isTooSoon(LAST_TOGGLE, player) || !player.canInteractWithBlock(clicked, 1) || !level.isLoaded(clicked)) {
             return;
         }
         final BlockPos pos = mainHalf(level, clicked);
@@ -66,17 +72,17 @@ final class SupplyChests {
     }
 
     static void query(final ServerPlayer player) {
-        if (isAllowed(player) && !isTooSoon(player)) {
+        if (isAllowed(player) && !isTooSoon(LAST_QUERY, player)) {
             sendStatus(player);
         }
     }
 
     static void take(final ServerPlayer player, final Item item) {
-        if (!isAllowed(player) || isTooSoon(player)) {
+        if (!isAllowed(player) || isTooSoon(LAST_TAKE, player)) {
             return;
         }
         for (final BlockPos pos : inRange(player)) {
-            final IItemHandler handler = handler(player.serverLevel(), pos);
+            final IItemHandler handler = contents(player.serverLevel(), pos);
             for (int slot = 0; handler != null && slot < handler.getSlots(); slot++) {
                 final ItemStack found = handler.getStackInSlot(slot);
                 if (!isPlain(found, item)) {
@@ -85,6 +91,14 @@ final class SupplyChests {
                 if (player.getInventory().getFreeSlot() == -1 && player.getInventory().getSlotWithRemainingSpace(found) == -1) {
                     tell(player, Component.translatable("schematica.message.supplyInventoryFull"));
                     return;
+                }
+                if (!mayOpen(player, player.serverLevel(), pos)) {
+                    // Locked or protected since it was linked, or another chest stands there now.
+                    final List<BlockPos> chests = load(player);
+                    chests.remove(pos);
+                    save(player, chests);
+                    tell(player, Component.translatable("schematica.message.supplyRefused", pos.toShortString()));
+                    break;
                 }
                 final ItemStack taken = handler.extractItem(slot, found.getMaxStackSize(), false);
                 if (taken.isEmpty()) {
@@ -105,11 +119,11 @@ final class SupplyChests {
     private static void sendStatus(final ServerPlayer player) {
         final Map<Item, Integer> items = new HashMap<>();
         for (final BlockPos pos : inRange(player)) {
-            final IItemHandler handler = handler(player.serverLevel(), pos);
+            final IItemHandler handler = contents(player.serverLevel(), pos);
             for (int slot = 0; handler != null && slot < handler.getSlots(); slot++) {
                 final ItemStack stack = handler.getStackInSlot(slot);
                 if (!stack.isEmpty() && isPlain(stack, stack.getItem())) {
-                    items.merge(stack.getItem(), stack.getCount(), Integer::sum);
+                    items.merge(stack.getItem(), stack.getCount(), (a, b) -> (int) Math.min(Integer.MAX_VALUE, (long) a + b));
                 }
             }
         }
@@ -125,19 +139,19 @@ final class SupplyChests {
         return ServerConfig.SUPPLY_ENABLED.get() && player.isAlive() && !player.isSpectator();
     }
 
-    private static boolean isTooSoon(final ServerPlayer player) {
-        final Integer last = LAST_REQUEST.get(player);
+    private static boolean isTooSoon(final Map<ServerPlayer, Integer> requests, final ServerPlayer player) {
+        final Integer last = requests.get(player);
         if (last != null && player.tickCount >= last && player.tickCount - last < MIN_TICKS_BETWEEN_REQUESTS) {
             return true;
         }
-        LAST_REQUEST.put(player, player.tickCount);
+        requests.put(player, player.tickCount);
         return false;
     }
 
     /** The same checks as for a real click, which protection mods can refuse. */
     private static boolean mayOpen(final ServerPlayer player, final ServerLevel level, final BlockPos pos) {
         return !player.server.isUnderSpawnProtection(level, pos, player) && level.mayInteract(player, pos)
-                && !(level.getBlockEntity(pos) instanceof BaseContainerBlockEntity container && !container.canOpen(player))
+                && halves(level, pos).stream().allMatch(half -> !(level.getBlockEntity(half) instanceof BaseContainerBlockEntity container) || container.canOpen(player))
                 && !CommonHooks.onRightClickBlock(player, InteractionHand.MAIN_HAND, pos,
                         new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false)).isCanceled();
     }
@@ -153,14 +167,26 @@ final class SupplyChests {
         return level.getCapability(Capabilities.ItemHandler.BLOCK, pos, null);
     }
 
+    /** Nothing for a treasure chest that nobody has opened yet, because looking into it would already fill it. */
+    @Nullable
+    private static IItemHandler contents(final ServerLevel level, final BlockPos pos) {
+        final boolean unopened = halves(level, pos).stream()
+                .anyMatch(half -> level.getBlockEntity(half) instanceof RandomizableContainer container && container.getLootTable() != null);
+        return unopened ? null : handler(level, pos);
+    }
+
     /** Both halves of a double chest open the same inventory, so only one of them is kept. */
     private static BlockPos mainHalf(final ServerLevel level, final BlockPos pos) {
+        return Collections.min(halves(level, pos));
+    }
+
+    private static List<BlockPos> halves(final ServerLevel level, final BlockPos pos) {
         final BlockState state = level.getBlockState(pos);
         if (state.getBlock() instanceof ChestBlock && state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
             final BlockPos other = pos.relative(ChestBlock.getConnectedDirection(state));
-            return other.compareTo(pos) < 0 ? other : pos;
+            return level.isLoaded(other) ? List.of(pos, other) : List.of(pos);
         }
-        return pos;
+        return List.of(pos);
     }
 
     /** Kept with the player, separately for each dimension, and also after death. */

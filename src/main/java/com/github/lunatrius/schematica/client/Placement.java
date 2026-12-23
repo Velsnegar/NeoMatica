@@ -5,10 +5,13 @@ import com.github.lunatrius.schematica.client.render.SchematicRenderer;
 import com.github.lunatrius.schematica.schematic.BlockSwaps;
 import com.github.lunatrius.schematica.schematic.Schematic;
 import com.github.lunatrius.schematica.schematic.SchematicTransform;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 
 import javax.annotation.Nullable;
@@ -26,6 +29,9 @@ public final class Placement {
     private int turns;
     private Schematic schematic;
     private BlockPos origin = BlockPos.ZERO;
+    /** Where the origin belongs to. The same coordinates in another dimension are a different place. */
+    @Nullable
+    private ResourceKey<Level> dimension;
     private LayerMode layerMode = LayerMode.ALL;
     private int layer;
     private boolean visible = true;
@@ -101,8 +107,17 @@ public final class Placement {
         return this.layerMode.shows(localY, this.layer);
     }
 
+    /** Whether the player is in the dimension the schematic was placed in. */
+    public boolean isHere() {
+        final Level level = Minecraft.getInstance().level;
+        return level != null && level.dimension().equals(this.dimension);
+    }
+
+    /** Moves it within the dimension the player is in, or into it. */
     public void setOrigin(final BlockPos origin) {
-        if (!origin.equals(this.origin)) {
+        final Level level = Minecraft.getInstance().level;
+        if (!origin.equals(this.origin) || !isHere()) {
+            this.dimension = level == null ? null : level.dimension();
             this.origin = origin.immutable();
             SchematicRenderer.refresh();
             Printer.restart();

@@ -9,6 +9,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +18,7 @@ import java.util.stream.Collectors;
 
 public final class ClientConfig {
     private static final String LANG = "schematica.config.";
+    private static final String DEFAULT_DIRECTORY = "./schematics";
     private static final boolean[] SWAP_SLOTS_DEFAULT = { false, false, false, false, false, true, true, true, true };
     private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
 
@@ -40,6 +42,7 @@ public final class ClientConfig {
     public static final ModConfigSpec.BooleanValue PROTECT_BLOCK_ENTITIES;
     public static final ModConfigSpec.BooleanValue SKIP_MISSING;
     public static final ModConfigSpec.BooleanValue PLACE_ADJACENT;
+    public static final ModConfigSpec.BooleanValue PASTE_COMMANDS;
     public static final List<ModConfigSpec.BooleanValue> SWAP_SLOTS;
     public static final ModConfigSpec.BooleanValue LAYER_BY_LAYER;
     // tool
@@ -56,7 +59,7 @@ public final class ClientConfig {
     static {
         push("general");
         SCHEMATIC_DIRECTORY = option("schematicDirectory", "Schematic directory. Relative paths start at the game directory.")
-                .define("schematicDirectory", "./schematics");
+                .define("schematicDirectory", DEFAULT_DIRECTORY, value -> value instanceof String path && isPath(path));
         EXTRA_AIR_BLOCKS = option("extraAirBlocks", "Extra blocks to consider as air for the schematic renderer.")
                 .defineListAllowEmpty("extraAirBlocks", List.of(), () -> "",
                         value -> value instanceof String name && ResourceLocation.tryParse(name) != null);
@@ -87,6 +90,7 @@ public final class ClientConfig {
         PROTECT_BLOCK_ENTITIES = option("protectBlockEntities", "The printer never replaces blocks that hold data, such as chests.").define("protectBlockEntities", true);
         SKIP_MISSING = option("skipMissing", "In survival mode, go on without the blocks the player does not have.").define("skipMissing", false);
         PLACE_ADJACENT = option("placeAdjacent", "Place blocks only if there is an adjacent block next to them.").define("placeAdjacent", true);
+        PASTE_COMMANDS = option("pasteCommands", "In creative mode, keep the commands in command blocks. Only for schematics you trust.").define("pasteCommands", false);
         BUILDER.translation(LANG + "category.printer.swapslots").push("swapslots");
         final List<ModConfigSpec.BooleanValue> slots = new ArrayList<>();
         for (int i = 0; i < SWAP_SLOTS_DEFAULT.length; i++) {
@@ -133,6 +137,17 @@ public final class ClientConfig {
     }
 
     public static Path getSchematicDirectory() {
-        return FMLPaths.GAMEDIR.get().resolve(SCHEMATIC_DIRECTORY.get()).toAbsolutePath().normalize();
+        // Also checked here, because a value set while the game runs is not corrected.
+        final String directory = SCHEMATIC_DIRECTORY.get();
+        return FMLPaths.GAMEDIR.get().resolve(isPath(directory) ? directory : DEFAULT_DIRECTORY).toAbsolutePath().normalize();
+    }
+
+    static boolean isPath(final String text) {
+        try {
+            Path.of(text);
+            return true;
+        } catch (final InvalidPathException e) {
+            return false;
+        }
     }
 }

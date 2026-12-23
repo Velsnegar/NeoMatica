@@ -24,6 +24,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -35,8 +36,10 @@ import net.neoforged.neoforge.client.model.data.ModelData;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** The meshes for one 16x16x16 piece of the schematic. */
 final class RenderSection implements AutoCloseable {
@@ -44,6 +47,8 @@ final class RenderSection implements AutoCloseable {
     /** Reused between sections; all building happens on the render thread. */
     private static final Map<RenderType, ByteBufferBuilder> BLOCK_BUFFERS = new HashMap<>();
     private static final ByteBufferBuilder OVERLAY_BUFFER = new ByteBufferBuilder(1 << 16);
+    /** Blocks whose models failed, so that they are tried and logged only once. */
+    private static final Set<Block> BROKEN = new HashSet<>();
 
     private enum Difference {
         /** Purple: in the world, but the schematic has air. */
@@ -81,6 +86,10 @@ final class RenderSection implements AutoCloseable {
         refresh(placement);
     }
 
+    static void forgetBrokenModels() {
+        BROKEN.clear();
+    }
+
     /** Marks everything for rebuilding. Until then the old meshes are drawn, at the new place. */
     void refresh(final BlockPos placement) {
         this.blocksDirty = true;
@@ -102,29 +111,36 @@ final class RenderSection implements AutoCloseable {
         try {
             for (final BlockPos pos : BlockPos.betweenClosed(this.origin, this.origin.offset(SIZE - 1, SIZE - 1, SIZE - 1))) {
                 final BlockState state = view.getBlockState(pos);
-                if (state.isAir()) {
+                if (state.isAir() || BROKEN.contains(state.getBlock())) {
                     continue;
                 }
                 final int x = pos.getX() - this.origin.getX();
                 final int y = pos.getY() - this.origin.getY();
                 final int z = pos.getZ() - this.origin.getZ();
                 final FluidState fluid = state.getFluidState();
-                if (!fluid.isEmpty()) {
-                    // Liquids are always drawn at their place in a world chunk section.
-                    final VertexConsumer consumer = new OffsetVertexConsumer(builder(builders, ItemBlockRenderTypes.getRenderLayer(fluid)),
-                            x - (pos.getX() & 15), y - (pos.getY() & 15), z - (pos.getZ() & 15));
-                    dispatcher.renderLiquid(pos, view, consumer, state, fluid);
-                }
-                if (state.getRenderShape() == RenderShape.MODEL) {
-                    final BakedModel model = dispatcher.getBlockModel(state);
-                    final ModelData data = model.getModelData(view, pos, state, ModelData.EMPTY);
-                    random.setSeed(state.getSeed(pos));
-                    for (final RenderType type : model.getRenderTypes(state, random, data)) {
-                        pose.pushPose();
-                        pose.translate(x, y, z);
-                        dispatcher.renderBatched(state, pos, view, pose, builder(builders, type), true, random, data, type);
-                        pose.popPose();
+                pose.pushPose();
+                try {
+                    if (!fluid.isEmpty()) {
+                        // Liquids are always drawn at their place in a world chunk section.
+                        final VertexConsumer consumer = new OffsetVertexConsumer(builder(builders, ItemBlockRenderTypes.getRenderLayer(fluid)),
+                                x - (pos.getX() & 15), y - (pos.getY() & 15), z - (pos.getZ() & 15));
+                        dispatcher.renderLiquid(pos, view, consumer, state, fluid);
                     }
+                    if (state.getRenderShape() == RenderShape.MODEL) {
+                        final BakedModel model = dispatcher.getBlockModel(state);
+                        final ModelData data = model.getModelData(view, pos, state, ModelData.EMPTY);
+                        random.setSeed(state.getSeed(pos));
+                        pose.translate(x, y, z);
+                        for (final RenderType type : model.getRenderTypes(state, random, data)) {
+                            dispatcher.renderBatched(state, pos, view, pose, builder(builders, type), true, random, data, type);
+                        }
+                    }
+                } catch (final RuntimeException e) {
+                    // Models of other mods may expect a real world around them. Leave the block out instead of crashing.
+                    BROKEN.add(state.getBlock());
+                    Schematica.LOGGER.error("Cannot preview {}", state, e);
+                } finally {
+                    pose.popPose();
                 }
                 if (state.hasBlockEntity()) {
                     addBlockEntity(view, pos.immutable(), state);
@@ -133,9 +149,15 @@ final class RenderSection implements AutoCloseable {
         } finally {
             ModelBlockRenderer.clearCache();
             builders.forEach((type, builder) -> {
-                final VertexBuffer buffer = upload(builder.build());
-                if (buffer != null) {
-                    this.layers.put(type, buffer);
+                try {
+                    final VertexBuffer buffer = upload(builder.build());
+                    if (buffer != null) {
+                        this.layers.put(type, buffer);
+                    }
+                } catch (final IllegalStateException e) {
+                    // A broken model stopped in the middle of a vertex. The rest of this buffer is of no use.
+                    Schematica.LOGGER.error("Cannot build a part of the preview", e);
+                    BLOCK_BUFFERS.remove(type).close();
                 }
             });
         }

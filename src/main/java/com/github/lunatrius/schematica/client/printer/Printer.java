@@ -108,7 +108,12 @@ public final class Printer {
     private static final Map<BlockPos, Integer> RETRY_AT = new HashMap<>();
     private static final Map<BlockPos, Integer> UNSOLVED_UNTIL = new HashMap<>();
     /** Text for signs whose editor the server is about to open. */
-    private static final Map<BlockPos, String[]> SIGNS = new HashMap<>();
+    private static final Map<BlockPos, SignText> SIGNS = new HashMap<>();
+    /** When the editor has not opened by then, the server refused the sign. */
+    private static final int SIGN_TICKS = 100;
+
+    private record SignText(String[] lines, int until) {}
+
     private static int nextSwapSlot;
     /** How often a block that was in the wrong state has been broken, to give up when that does not help. */
     private static final Map<BlockPos, Integer> MENDED = new HashMap<>();
@@ -120,6 +125,12 @@ public final class Printer {
     /** The server tells only after a moment what is in the supply chests. */
     private static final int WARM_UP_TICKS = 40;
     private static int startedAt;
+    /** Ran out of time on the way up through layers that are already finished, so it goes on with the next tick. */
+    private static boolean climbing;
+    /** While the whole schematic is looked at once more before the print ends: the next layer, and what is left so far. */
+    private static boolean verifying;
+    private static int verifiedLayers;
+    private static int left;
 
     private Printer() {}
 
@@ -141,6 +152,8 @@ public final class Printer {
             player.displayClientMessage(Component.translatable("schematica.message.togglePrinter", Component.translatable("schematica.gui.off")), true);
         } else if (placement == null) {
             player.displayClientMessage(Component.translatable("schematica.gui.noschematic"), true);
+        } else if (!placement.isHere()) {
+            player.displayClientMessage(Component.translatable("schematica.message.otherDimension").withStyle(ChatFormatting.YELLOW), false);
         } else if (ServerConfig.SPEC.isLoaded() && !ServerConfig.PRINTER_ENABLED.get()) {
             player.displayClientMessage(Component.translatable("schematica.message.printerDisabled").withStyle(ChatFormatting.RED), true);
         } else if (CreativePaste.isPossible()) {
@@ -159,8 +172,15 @@ public final class Printer {
         restart();
     }
 
+    /** Not part of stop(), because the editor of the last sign opens a moment after the print has ended. */
+    public static void forgetSigns() {
+        SIGNS.clear();
+    }
+
     /** Begins again with the lowest layer, for example because the schematic was moved. */
     public static void restart() {
+        verifying = false;
+        climbing = false;
         layer = 0;
         recheckedLayer = 0;
         remaining = 0;
@@ -180,6 +200,15 @@ public final class Printer {
         final Minecraft minecraft = Minecraft.getInstance();
         final Placement placement = ClientSchematic.get();
         final LocalPlayer player = minecraft.player;
+        SIGNS.values().removeIf(sign -> tick > sign.until);
+        if (enabled && placement != null && player != null && minecraft.level != null) {
+            final boolean here = placement.isHere();
+            if (!here || !player.isAlive()) {
+                stop();
+                player.displayClientMessage(Component.translatable(here ? "schematica.message.printerStoppedDeath" : "schematica.message.printerStoppedDimension")
+                        .withStyle(ChatFormatting.YELLOW), false);
+            }
+        }
         if (!enabled || placement == null || player == null || minecraft.level == null || !player.isAlive() || player.isSpectator()) {
             Digger.stop();
             return;
@@ -189,7 +218,9 @@ public final class Printer {
         }
         final boolean layered = !player.getAbilities().instabuild && ClientConfig.LAYER_BY_LAYER.get();
         final Schematic schematic = placement.getSchematic();
-        if (tick % Math.max(SCAN_INTERVAL, schematic.getWidth() * schematic.getLength() / BLOCKS_PER_SCAN_TICK) == 0) {
+        if (verifying) {
+            verify(minecraft.level, player, placement);
+        } else if (climbing || tick % Math.max(SCAN_INTERVAL, schematic.getWidth() * schematic.getLength() / BLOCKS_PER_SCAN_TICK) == 0) {
             if (layered) {
                 updateLayer(minecraft.level, player, placement);
             } else {
@@ -265,6 +296,7 @@ public final class Printer {
 
     private static void updateLayer(final ClientLevel level, final LocalPlayer player, final Placement placement) {
         final int height = placement.getSchematic().getHeight();
+        climbing = false;
         // Something below may have been broken, or can be placed now that its support is there.
         if (layer > 0) {
             recheckedLayer = (recheckedLayer + 1) % layer;
@@ -283,20 +315,15 @@ public final class Printer {
             if (layer + 1 < height) {
                 layer++;
                 if (System.nanoTime() > deadline) {
-                    break; // go on with the next scan
+                    climbing = true;
+                    break;
                 }
                 continue;
             }
-            for (int y = 0; y < height; y++) {
-                if (hasReady(level, placement, y)) {
-                    layer = y;
-                    scan(level, player, placement);
-                    return;
-                }
-            }
-            if (tick - startedAt >= WARM_UP_TICKS) {
-                finish(level, player, placement);
-            }
+            verifying = true;
+            verifiedLayers = 0;
+            left = 0;
+            verify(level, player, placement);
             return;
         }
         if (layer > before && worked) {
@@ -304,14 +331,34 @@ public final class Printer {
         }
     }
 
-    private static void finish(final ClientLevel level, final LocalPlayer player, final Placement placement) {
-        int left = 0;
-        for (final BlockPos local : layer(placement, 0, placement.getSchematic().getHeight() - 1)) {
-            final Status status = classify(level, placement, local);
-            if (status == Status.PROBLEM || status == Status.UNSUPPORTED || status == Status.NO_ITEM) {
-                left++;
+    /** Spread over many ticks for large schematics. Goes back to printing when it finds something to do. */
+    private static void verify(final ClientLevel level, final LocalPlayer player, final Placement placement) {
+        final long deadline = System.nanoTime() + SCAN_NANOS;
+        while (verifiedLayers < placement.getSchematic().getHeight()) {
+            for (final BlockPos local : layer(placement, verifiedLayers, verifiedLayers)) {
+                final Status status = classify(level, placement, local);
+                if (status.isWork()) {
+                    verifying = false;
+                    layer = verifiedLayers;
+                    scan(level, player, placement);
+                    return;
+                }
+                if (status == Status.PROBLEM || status == Status.UNSUPPORTED || status == Status.NO_ITEM) {
+                    left++;
+                }
+            }
+            verifiedLayers++;
+            if (System.nanoTime() > deadline) {
+                return;
             }
         }
+        verifying = false;
+        if (tick - startedAt >= WARM_UP_TICKS) {
+            finish(player);
+        }
+    }
+
+    private static void finish(final LocalPlayer player) {
         stop();
         player.displayClientMessage(left == 0 ? Component.translatable("schematica.message.printDone").withStyle(ChatFormatting.GREEN)
                 : Component.translatable("schematica.message.printDoneExcept", left).withStyle(ChatFormatting.YELLOW), false);
@@ -632,15 +679,16 @@ public final class Printer {
                 lines[i] = sign.getFrontText().getMessage(i, false).getString();
             }
         }
-        SIGNS.put(pos.immutable(), lines);
+        SIGNS.put(pos.immutable(), new SignText(lines, tick + SIGN_TICKS));
     }
 
     /** Fills in signs placed by the printer instead of asking the player for the text. */
     public static void onScreenOpening(final ScreenEvent.Opening event) {
         if (event.getNewScreen() instanceof AbstractSignEditScreen screen) {
             final BlockPos pos = ((SignEditScreenAccessor) screen).schematica$getSign().getBlockPos();
-            final String[] lines = SIGNS.remove(pos);
-            if (lines != null) {
+            final SignText sign = SIGNS.remove(pos);
+            if (sign != null) {
+                final String[] lines = sign.lines;
                 Minecraft.getInstance().getConnection().send(new ServerboundSignUpdatePacket(pos, true, lines[0], lines[1], lines[2], lines[3]));
                 event.setCanceled(true);
             }

@@ -5,12 +5,14 @@ import com.github.lunatrius.schematica.client.render.SchematicRenderer;
 import com.github.lunatrius.schematica.config.ClientConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.fml.event.lifecycle.FMLLoadCompleteEvent;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 
@@ -24,6 +26,7 @@ public class SchematicaClient {
         modEventBus.addListener(SchematicaClient::onConfigLoading);
         modEventBus.addListener(SchematicaClient::onConfigReloading);
         modEventBus.addListener(SchematicaClient::onLoadComplete);
+        modEventBus.addListener(SchematicaClient::onRegisterReloadListeners);
 
         ClientEvents.register();
     }
@@ -39,6 +42,11 @@ public class SchematicaClient {
             ClientConfig.refresh();
             Minecraft.getInstance().execute(SchematicRenderer::rebuild);
         }
+    }
+
+    /** The meshes point into the texture atlas, which is arranged anew with every resource reload. */
+    private static void onRegisterReloadListeners(final RegisterClientReloadListenersEvent event) {
+        event.registerReloadListener((ResourceManagerReloadListener) manager -> SchematicRenderer.onResourcesReloaded());
     }
 
     private static void onLoadComplete(final FMLLoadCompleteEvent event) {

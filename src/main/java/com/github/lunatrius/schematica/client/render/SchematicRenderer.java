@@ -10,6 +10,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
@@ -28,6 +29,7 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -40,12 +42,28 @@ public final class SchematicRenderer {
     private static final Map<Long, RenderSection> SECTIONS = new HashMap<>();
     private static List<RenderSection> visible = List.of();
     private static boolean rebuild;
+    @Nullable
+    private static ClientLevel builtFor;
 
     private SchematicRenderer() {}
 
     /** Throws all meshes away; they are built again as they come into view. */
     public static void rebuild() {
         rebuild = true;
+    }
+
+    /** Frees the meshes at once, and with them the level that their block entities belong to. */
+    public static void clear() {
+        SECTIONS.values().forEach(RenderSection::close);
+        SECTIONS.clear();
+        visible = List.of();
+        builtFor = null;
+        rebuild = true;
+    }
+
+    public static void onResourcesReloaded() {
+        RenderSection.forgetBrokenModels();
+        rebuild();
     }
 
     /** Brings all meshes up to date after the schematic moved or shows other layers. */
@@ -99,16 +117,17 @@ public final class SchematicRenderer {
     private static void prepare(final RenderLevelStageEvent event) {
         final Minecraft minecraft = Minecraft.getInstance();
         final Placement placement = ClientSchematic.get();
-        if (rebuild) {
-            rebuild = false;
-            SECTIONS.values().forEach(RenderSection::close);
-            SECTIONS.clear();
-            if (placement != null) {
+        final boolean here = placement != null && placement.isHere();
+        if (rebuild || !here || builtFor != minecraft.level) {
+            clear();
+            if (here) {
+                rebuild = false;
+                builtFor = minecraft.level;
                 createSections(placement);
             }
         }
         visible = List.of();
-        if (placement == null || !placement.isVisible() || minecraft.level == null) {
+        if (!here || !placement.isVisible()) {
             return;
         }
 

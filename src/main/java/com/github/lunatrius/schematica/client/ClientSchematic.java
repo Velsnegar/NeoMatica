@@ -46,7 +46,8 @@ public final class ClientSchematic {
         generation++;
         current = null;
         Printer.stop();
-        SchematicRenderer.rebuild();
+        Printer.forgetSigns();
+        SchematicRenderer.clear();
     }
 
     public static void load(final Path path) {

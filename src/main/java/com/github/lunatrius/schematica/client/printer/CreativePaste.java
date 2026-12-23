@@ -6,6 +6,7 @@ import com.github.lunatrius.schematica.client.Materials;
 import com.github.lunatrius.schematica.client.Placement;
 import com.github.lunatrius.schematica.config.ClientConfig;
 import com.github.lunatrius.schematica.schematic.BlockComparison;
+import com.github.lunatrius.schematica.schematic.CommandRemover;
 import com.github.lunatrius.schematica.schematic.PrintRules;
 import com.github.lunatrius.schematica.schematic.ReplaceMode;
 import com.github.lunatrius.schematica.schematic.Schematic;
@@ -19,6 +20,7 @@ import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Clearable;
 import net.minecraft.world.entity.EntityType;
@@ -78,6 +80,8 @@ public final class CreativePaste {
     private boolean froze;
     private int placed;
     private int blocked;
+    private final boolean keepCommands = ClientConfig.PASTE_COMMANDS.get();
+    private int commandsRemoved;
 
     private CreativePaste(final IntegratedServer server, final ServerLevel level, final Placement placement) {
         this.server = server;
@@ -171,7 +175,11 @@ public final class CreativePaste {
     }
 
     private Component result() {
-        return Component.translatable("schematica.message.printPasted", this.placed, this.blocked);
+        final MutableComponent result = Component.translatable("schematica.message.printPasted", this.placed, this.blocked);
+        if (this.commandsRemoved > 0) {
+            result.append(" ").append(Component.translatable("schematica.message.commandsRemoved", this.commandsRemoved).withStyle(ChatFormatting.YELLOW));
+        }
+        return result;
     }
 
     private static void tell(final Component message, final boolean actionBar) {
@@ -249,7 +257,7 @@ public final class CreativePaste {
         final BlockEntity blockEntity = tag == null ? null : this.level.getBlockEntity(pos);
         if (blockEntity != null) {
             try {
-                blockEntity.loadWithComponents(withoutRotation(tag), this.level.registryAccess());
+                blockEntity.loadWithComponents(withoutCommands(withoutRotation(tag)), this.level.registryAccess());
             } catch (final RuntimeException e) {
                 // Data from another version of a mod, for example. The block itself is still fine.
                 Schematica.LOGGER.error("Cannot fill in {} at {}", expected, pos, e);
@@ -285,6 +293,17 @@ public final class CreativePaste {
         return tag;
     }
 
+    /** A schematic from a stranger must not run commands in this world just by being pasted. */
+    private CompoundTag withoutCommands(final CompoundTag original) {
+        if (this.keepCommands) {
+            return original;
+        }
+        final CompoundTag tag = original.copy();
+        final int removed = CommandRemover.removeFrom(tag);
+        this.commandsRemoved += removed;
+        return removed == 0 ? original : tag;
+    }
+
     private void addEntities() {
         // Without new blocks this is a repeated print, which would only double the entities.
         if (this.placed > 0 && this.layerMode == LayerMode.ALL) {
@@ -294,7 +313,7 @@ public final class CreativePaste {
                     continue;
                 }
                 try {
-                    addEntity(this.level, original.copy(), this.origin);
+                    addEntity(this.level, withoutCommands(original).copy(), this.origin);
                 } catch (final RuntimeException e) {
                     Schematica.LOGGER.error("Cannot add the entity {}", original.getString("id"), e);
                 }

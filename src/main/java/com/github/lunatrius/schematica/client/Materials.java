@@ -1,12 +1,8 @@
 package com.github.lunatrius.schematica.client;
 
-import com.github.lunatrius.schematica.Schematica;
 import com.github.lunatrius.schematica.client.render.SchematicView;
 import com.github.lunatrius.schematica.schematic.PrintRules;
 import com.github.lunatrius.schematica.schematic.Schematic;
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
-import com.google.gson.JsonParseException;
 import com.google.gson.reflect.TypeToken;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -20,9 +16,6 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.fml.loading.FMLPaths;
 
 import javax.annotation.Nullable;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
@@ -41,9 +34,9 @@ public final class Materials {
         CHECKED
     }
 
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("schematica-materials.json");
-    private static final TypeToken<TreeMap<String, EnumMap<Mark, TreeSet<String>>>> FILE_TYPE = new TypeToken<>() {};
+    /** The marks by name, because another version of the mod may know others. */
+    private static final JsonStore<TreeMap<String, TreeSet<String>>> STORE = new JsonStore<>(
+            FMLPaths.CONFIGDIR.get().resolve("schematica-materials.json"), new TypeToken<>() {});
 
     private final String name;
     private final Map<Item, Integer> required = new HashMap<>();
@@ -58,9 +51,10 @@ public final class Materials {
         this.name = name;
         update(schematic);
 
-        final EnumMap<Mark, TreeSet<String>> saved = readFile().get(name);
+        final Map<String, TreeSet<String>> saved = STORE.read().get(name);
         for (final Mark mark : Mark.values()) {
-            this.marks.put(mark, saved == null || saved.get(mark) == null ? new TreeSet<>() : saved.get(mark));
+            final TreeSet<String> items = saved == null ? null : saved.get(mark.name());
+            this.marks.put(mark, items == null ? new TreeSet<>() : items);
         }
     }
 
@@ -124,6 +118,10 @@ public final class Materials {
         if (this.counting == null) {
             return false;
         }
+        if (!placement.isHere()) {
+            this.counting = null; // the last results are still the best guess
+            return false;
+        }
         final long deadline = System.nanoTime() + nanos;
         final Level level = Minecraft.getInstance().level;
         final Schematic schematic = placement.getSchematic();
@@ -166,26 +164,10 @@ public final class Materials {
         if (!this.marks.get(mark).remove(id)) {
             this.marks.get(mark).add(id);
         }
-        final TreeMap<String, EnumMap<Mark, TreeSet<String>>> all = readFile();
-        all.put(this.name, this.marks);
-        try {
-            Files.writeString(FILE, GSON.toJson(all, FILE_TYPE.getType()));
-        } catch (final IOException e) {
-            Schematica.LOGGER.error("Cannot save the material marks", e);
-        }
-    }
-
-    private static TreeMap<String, EnumMap<Mark, TreeSet<String>>> readFile() {
-        try {
-            if (Files.exists(FILE)) {
-                final TreeMap<String, EnumMap<Mark, TreeSet<String>>> all = GSON.fromJson(Files.readString(FILE), FILE_TYPE);
-                if (all != null) {
-                    return all;
-                }
-            }
-        } catch (final IOException | JsonParseException e) {
-            Schematica.LOGGER.error("Cannot read the material marks", e);
-        }
-        return new TreeMap<>();
+        STORE.change(all -> {
+            final TreeMap<String, TreeSet<String>> saved = all.get(this.name) == null ? new TreeMap<>() : all.get(this.name);
+            this.marks.forEach((key, items) -> saved.put(key.name(), items));
+            all.put(this.name, saved);
+        });
     }
 }
