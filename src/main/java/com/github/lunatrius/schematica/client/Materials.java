@@ -56,12 +56,20 @@ public final class Materials {
 
     Materials(final String name, final Schematic schematic) {
         this.name = name;
-        schematic.countStates().forEach((state, amount) -> PrintRules.cost(state).forEach((item, count) -> this.required.merge(item, count * amount, Integer::sum)));
+        update(schematic);
 
         final EnumMap<Mark, TreeSet<String>> saved = readFile().get(name);
         for (final Mark mark : Mark.values()) {
             this.marks.put(mark, saved == null || saved.get(mark) == null ? new TreeSet<>() : saved.get(mark));
         }
+    }
+
+    /** For a schematic whose blocks were exchanged. */
+    void update(final Schematic schematic) {
+        this.required.clear();
+        this.placed = new HashMap<>();
+        this.counting = null;
+        schematic.countStates().forEach((state, amount) -> PrintRules.cost(state).forEach((item, count) -> this.required.merge(item, count * amount, Integer::sum)));
     }
 
     public Set<Item> getItems() {
@@ -129,7 +137,7 @@ public final class Materials {
             }
             local.set(this.column % width, 0, this.column / width);
             world.setWithOffset(local, origin);
-            if (!level.hasChunk(world.getX() >> 4, world.getZ() >> 4)) {
+            if (!Chunks.isLoaded(level, world.getX() >> 4, world.getZ() >> 4)) {
                 continue; // too far away to know
             }
             final LevelChunk chunk = level.getChunk(world.getX() >> 4, world.getZ() >> 4);

@@ -51,6 +51,7 @@ final class LegacySchematicFormat {
 
         final Schematic schematic = new Schematic(width, height, length);
         final Map<String, Integer> unknown = new TreeMap<>();
+        final Map<String, CompoundTag> unknownEntries = new HashMap<>();
         final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
         // Modded blocks: the game cannot upgrade them, but SchematicaMapping gives us their names.
@@ -61,11 +62,16 @@ final class LegacySchematicFormat {
             }
             final String name = modded.getOrDefault(ids[i], "#" + ids[i]);
             final ResourceLocation id = ResourceLocation.tryParse(name);
+            pos.set(i % width, i / width / length, i / width % length);
             if (id != null && BuiltInRegistries.BLOCK.containsKey(id)) {
-                pos.set(i % width, i / width / length, i / width % length);
                 schematic.setBlockState(pos, BuiltInRegistries.BLOCK.get(id).defaultBlockState());
             } else {
                 unknown.merge(name, 1, Integer::sum);
+                schematic.setUnknownBlock(pos, unknownEntries.computeIfAbsent(name, key -> {
+                    final CompoundTag entry = new CompoundTag();
+                    entry.putString("Name", key);
+                    return entry;
+                }));
             }
             ids[i] = 0;
         }

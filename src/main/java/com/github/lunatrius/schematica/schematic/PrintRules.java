@@ -1,17 +1,26 @@
 package com.github.lunatrius.schematica.schematic;
 
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.BarrelBlock;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.FlowerPotBlock;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.MultifaceBlock;
 import net.minecraft.world.level.block.PipeBlock;
+import net.minecraft.world.level.block.RedstoneWallTorchBlock;
 import net.minecraft.world.level.block.VineBlock;
+import net.minecraft.world.level.block.WallBannerBlock;
+import net.minecraft.world.level.block.WallSignBlock;
+import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
@@ -19,6 +28,7 @@ import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.block.state.properties.SlabType;
 
+import javax.annotation.Nullable;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -77,6 +87,39 @@ public final class PrintRules {
             count = Math.max(1, (int) PipeBlock.PROPERTY_BY_DIRECTION.values().stream().filter(face -> state.getOptionalValue(face).orElse(false)).count());
         }
         return Map.of(item, count);
+    }
+
+    /** Where the other half of a door, tall plant or bed is, or null for other blocks. */
+    @Nullable
+    public static BlockPos otherHalf(final BlockPos pos, final BlockState state) {
+        final DoubleBlockHalf half = state.getOptionalValue(BlockStateProperties.DOUBLE_BLOCK_HALF).orElse(null);
+        if (half != null) {
+            return pos.relative(half.getDirectionToOther());
+        }
+        final BedPart part = state.getOptionalValue(BlockStateProperties.BED_PART).orElse(null);
+        final Direction facing = state.getOptionalValue(BlockStateProperties.HORIZONTAL_FACING).orElse(null);
+        return part == null || facing == null ? null : pos.relative(part == BedPart.FOOT ? facing : facing.getOpposite());
+    }
+
+    /** The side on which a lantern, button, wall torch or the like holds on, or null for blocks that stand by themselves. */
+    @Nullable
+    public static Direction support(final BlockState state) {
+        if (state.getOptionalValue(BlockStateProperties.HANGING).orElse(false)) {
+            return Direction.UP;
+        }
+        final Direction facing = state.getOptionalValue(BlockStateProperties.HORIZONTAL_FACING).orElse(null);
+        final AttachFace face = state.getOptionalValue(BlockStateProperties.ATTACH_FACE).orElse(null);
+        if (face != null && facing != null) {
+            return switch (face) {
+                case CEILING -> Direction.UP;
+                case FLOOR -> Direction.DOWN;
+                case WALL -> facing.getOpposite();
+            };
+        }
+        final Block block = state.getBlock();
+        final boolean onWall = block instanceof WallTorchBlock || block instanceof RedstoneWallTorchBlock || block instanceof LadderBlock
+                || block instanceof WallSignBlock || block instanceof WallBannerBlock;
+        return onWall && facing != null ? facing.getOpposite() : null;
     }
 
     /** How many steps are left from one state of a block to another; 0 means as good as a player can do. */

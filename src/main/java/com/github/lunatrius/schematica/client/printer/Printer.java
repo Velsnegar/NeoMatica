@@ -1,5 +1,6 @@
 package com.github.lunatrius.schematica.client.printer;
 
+import com.github.lunatrius.schematica.client.Chunks;
 import com.github.lunatrius.schematica.client.ClientSchematic;
 import com.github.lunatrius.schematica.client.Materials;
 import com.github.lunatrius.schematica.client.Placement;
@@ -11,6 +12,7 @@ import com.github.lunatrius.schematica.config.ServerConfig;
 import com.github.lunatrius.schematica.mixin.SignEditScreenAccessor;
 import com.github.lunatrius.schematica.schematic.BlockComparison;
 import com.github.lunatrius.schematica.schematic.PrintRules;
+import com.github.lunatrius.schematica.schematic.ReplaceMode;
 import com.github.lunatrius.schematica.schematic.Schematic;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -37,6 +39,7 @@ import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.FlowerPotBlock;
 import net.minecraft.world.level.block.LeverBlock;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.NoteBlock;
 import net.minecraft.world.level.block.RepeaterBlock;
 import net.minecraft.world.level.block.SignBlock;
@@ -73,11 +76,19 @@ public final class Printer {
         DONE,
         /** Can be placed now, so the layer has to wait for it. */
         READY,
+        /** Another block has to be broken here first. The layer waits for this too. */
+        DIG,
+        /** Could be placed, but the player does not have the item and wants to go on without it. */
+        NO_ITEM,
         /** Needs a neighbour that is not there yet. */
         UNSUPPORTED,
         /** Something else is in the way, or the printer does not know how. */
         PROBLEM,
-        IGNORED
+        IGNORED;
+
+        boolean isWork() {
+            return this == READY || this == DIG;
+        }
     }
 
     private static boolean enabled;
@@ -87,7 +98,10 @@ public final class Printer {
     /** Results of the last scan of the current layer. */
     private static int remaining;
     private static int problems;
+    private static int skipped;
     private static final Map<Item, Integer> MISSING = new HashMap<>();
+    /** What the player has, looked up once per tick. */
+    private static final Map<Item, Integer> AVAILABLE = new HashMap<>();
     @Nullable
     private static BlockPos nearest;
 
@@ -96,6 +110,16 @@ public final class Printer {
     /** Text for signs whose editor the server is about to open. */
     private static final Map<BlockPos, String[]> SIGNS = new HashMap<>();
     private static int nextSwapSlot;
+    /** How often a block that was in the wrong state has been broken, to give up when that does not help. */
+    private static final Map<BlockPos, Integer> MENDED = new HashMap<>();
+    private static final int MAX_MENDS = 2;
+    /** Breaking and placing take turns. */
+    private static int digAt;
+    private static BlockPos lastDug = BlockPos.ZERO;
+    private static final int SETTLE_TICKS = 5;
+    /** The server tells only after a moment what is in the supply chests. */
+    private static final int WARM_UP_TICKS = 40;
+    private static int startedAt;
 
     private Printer() {}
 
@@ -123,6 +147,7 @@ public final class Printer {
             CreativePaste.start(placement);
         } else {
             enabled = true;
+            startedAt = tick;
             Supplies.query();
             player.displayClientMessage(Component.translatable("schematica.message.togglePrinter", Component.translatable("schematica.gui.on")), true);
         }
@@ -130,6 +155,7 @@ public final class Printer {
 
     public static void stop() {
         enabled = false;
+        Digger.stop();
         restart();
     }
 
@@ -139,18 +165,23 @@ public final class Printer {
         recheckedLayer = 0;
         remaining = 0;
         problems = 0;
+        skipped = 0;
         nearest = null;
         MISSING.clear();
         RETRY_AT.clear();
         UNSOLVED_UNTIL.clear();
+        MENDED.clear();
     }
 
     public static void onTick() {
         tick++;
+        AVAILABLE.clear();
+        Digger.onTick();
         final Minecraft minecraft = Minecraft.getInstance();
         final Placement placement = ClientSchematic.get();
         final LocalPlayer player = minecraft.player;
         if (!enabled || placement == null || player == null || minecraft.level == null || !player.isAlive() || player.isSpectator()) {
+            Digger.stop();
             return;
         }
         if (tick % 40 == 0) {
@@ -165,9 +196,71 @@ public final class Printer {
                 layer = placement.getSchematic().getHeight() - 1;
             }
         }
-        if (enabled && tick % (ClientConfig.PLACE_DELAY.get() + 1) == 0) {
+        if (enabled && !dig(minecraft, player, placement) && tick % (ClientConfig.PLACE_DELAY.get() + 1) == 0) {
             placeInReach(minecraft.level, player, placement, player.getAbilities().instabuild && ClientConfig.PLACE_INSTANTLY.get());
         }
+    }
+
+    /** Returns true while it is busy with a block. Then the hand is not free to place others. */
+    private static boolean dig(final Minecraft minecraft, final LocalPlayer player, final Placement placement) {
+        if (minecraft.options.keyAttack.isDown() && minecraft.screen == null || player.isUsingItem()) {
+            Digger.stop(); // the player goes first
+            return false;
+        }
+        if (Digger.isDigging()) {
+            if (Digger.proceed(player)) {
+                settle();
+            }
+            return true;
+        }
+        if (tick < digAt) {
+            return false;
+        }
+        digAt = tick + ClientConfig.PLACE_DELAY.get() + 1;
+        final Vec3 feet = player.position();
+        final BlockPos pos = inReach(minecraft.level, player, placement, Status.DIG).stream()
+                .filter(target -> {
+                    // Do not make a hole that cannot be filled.
+                    final Item item = itemInsteadOf(placement, target);
+                    return item == Items.AIR || player.getAbilities().instabuild || available(placement, item) > 0;
+                })
+                // What the player stands on comes last.
+                .min(Comparator.<BlockPos>comparingInt(target -> target.equals(player.getOnPos()) ? 1 : 0)
+                        .thenComparingDouble(target -> target.distToCenterSqr(feet)))
+                .orElse(null);
+        if (pos == null) {
+            return false;
+        }
+        final BlockState expected = PrintRules.target(placement.getSchematic().getBlockState(pos.subtract(placement.getOrigin())));
+        if (minecraft.level.getBlockState(pos).is(expected.getBlock())) {
+            MENDED.merge(pos, 1, Integer::sum);
+        }
+
+        lastDug = pos;
+        Digger.start(player, pos);
+        if (!Digger.isDigging()) {
+            settle();
+        }
+        return true;
+    }
+
+    /** The server is a little behind, and what is placed next to a block it still sees there may come out wrong. */
+    private static void settle() {
+        for (final BlockPos near : BlockPos.betweenClosed(lastDug.offset(-1, -1, -1), lastDug.offset(1, 1, 1))) {
+            RETRY_AT.merge(near.immutable(), tick + SETTLE_TICKS, Math::max);
+            // What failed here may work now. Doors even look at the blocks beside their upper half.
+            UNSOLVED_UNTIL.remove(near);
+        }
+    }
+
+    /** What will be placed where a block has to be broken, or air for nothing. */
+    private static Item itemInsteadOf(final Placement placement, final BlockPos pos) {
+        final BlockState original = placement.getSchematic().getBlockState(pos.subtract(placement.getOrigin()));
+        return PrintRules.cost(original).isEmpty() ? Items.AIR : nextItem(Blocks.AIR.defaultBlockState(), PrintRules.target(original));
+    }
+
+    private static int available(final Placement placement, final Item item) {
+        return AVAILABLE.computeIfAbsent(item, placement.getMaterials()::getAvailable);
     }
 
     private static void updateLayer(final ClientLevel level, final LocalPlayer player, final Placement placement) {
@@ -201,7 +294,9 @@ public final class Printer {
                     return;
                 }
             }
-            finish(level, player, placement);
+            if (tick - startedAt >= WARM_UP_TICKS) {
+                finish(level, player, placement);
+            }
             return;
         }
         if (layer > before && worked) {
@@ -213,7 +308,7 @@ public final class Printer {
         int left = 0;
         for (final BlockPos local : layer(placement, 0, placement.getSchematic().getHeight() - 1)) {
             final Status status = classify(level, placement, local);
-            if (status == Status.PROBLEM || status == Status.UNSUPPORTED) {
+            if (status == Status.PROBLEM || status == Status.UNSUPPORTED || status == Status.NO_ITEM) {
                 left++;
             }
         }
@@ -228,7 +323,7 @@ public final class Printer {
 
     private static boolean hasReady(final ClientLevel level, final Placement placement, final int y) {
         for (final BlockPos local : layer(placement, y, y)) {
-            if (classify(level, placement, local) == Status.READY) {
+            if (classify(level, placement, local).isWork()) {
                 return true;
             }
         }
@@ -238,6 +333,7 @@ public final class Printer {
     private static void scan(final ClientLevel level, final LocalPlayer player, final Placement placement) {
         remaining = 0;
         problems = 0;
+        skipped = 0;
         nearest = null;
         MISSING.clear();
         double distance = Double.MAX_VALUE;
@@ -245,10 +341,13 @@ public final class Printer {
             final Status status = classify(level, placement, local);
             if (status == Status.PROBLEM) {
                 problems++;
-            } else if (status == Status.READY) {
+            } else if (status == Status.NO_ITEM) {
+                skipped++;
+            } else if (status.isWork()) {
                 remaining++;
                 final BlockPos pos = local.offset(placement.getOrigin());
-                final Item item = nextItem(level.getBlockState(pos), PrintRules.target(placement.getSchematic().getBlockState(local)));
+                final Item item = status == Status.DIG ? itemInsteadOf(placement, pos)
+                        : nextItem(level.getBlockState(pos), PrintRules.target(placement.getSchematic().getBlockState(local)));
                 MISSING.merge(item, 1, Integer::sum);
                 if (pos.distToCenterSqr(player.position()) < distance) {
                     distance = pos.distToCenterSqr(player.position());
@@ -264,17 +363,22 @@ public final class Printer {
 
     private static Status classify(final ClientLevel level, final Placement placement, final BlockPos local) {
         final BlockState original = placement.getSchematic().getBlockState(local);
-        if (original.isAir() || !placement.showsLayer(local.getY())) {
+        final ReplaceMode mode = ClientConfig.REPLACE_MODE.get();
+        if (original.isAir() && mode != ReplaceMode.SOLID_WITH_EMPTY || !placement.showsLayer(local.getY())) {
             return Status.DONE;
         }
+        final BlockPos pos = local.offset(placement.getOrigin());
+        final BlockState current = level.getBlockState(pos);
         final Map<Item, Integer> cost = PrintRules.cost(original);
         if (cost.isEmpty()) {
-            return Status.DONE; // liquids, and halves that come with the other half
+            // Air, liquids, and halves that come with the other half. These only need the space.
+            final boolean inTheWay = !current.isAir() && !(current.getBlock() instanceof LiquidBlock) && !current.is(original.getBlock())
+                    && (original.isAir() || !current.canBeReplaced());
+            return inTheWay && mayBreak(level, pos, original, current) ? classifyBreaking(level, pos, current) : Status.DONE;
         }
-        final BlockPos pos = local.offset(placement.getOrigin());
         final BlockState expected = PrintRules.target(original);
-        final BlockState current = level.getBlockState(pos);
-        if (BlockComparison.matches(original, current) || PrintRules.distance(expected, current) == 0) {
+        if (BlockComparison.matches(original, current) || PrintRules.distance(expected, current) == 0
+                || expected.is(Blocks.DIRT) && current.is(Blocks.GRASS_BLOCK)) { // grass spreads by itself
             return Status.DONE;
         }
         for (final Item item : cost.keySet()) {
@@ -282,26 +386,54 @@ public final class Printer {
                 return Status.IGNORED;
             }
         }
-        if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) {
+        if (!Chunks.isLoaded(level, pos.getX() >> 4, pos.getZ() >> 4)) {
             return Status.READY; // too far away to know
         }
         if (UNSOLVED_UNTIL.getOrDefault(pos, 0) > tick || level.isOutsideBuildHeight(pos)) {
             return Status.PROBLEM;
         }
-        if (current.is(expected.getBlock())) {
-            return PrintRules.isMisplaced(expected, current) ? Status.PROBLEM : Status.READY;
+        if (current.is(expected.getBlock()) && !PrintRules.isMisplaced(expected, current)
+                || expected.getBlock() instanceof FlowerPotBlock && current.is(Blocks.FLOWER_POT)) {
+            return readyWith(placement, nextItem(current, expected), Status.READY);
         }
-        if (expected.getBlock() instanceof FlowerPotBlock && current.is(Blocks.FLOWER_POT)) {
-            return Status.READY;
-        }
-        if (!current.canBeReplaced()) {
+        final boolean free = current.canBeReplaced() && !current.is(expected.getBlock());
+        if (!free && (!mayBreak(level, pos, expected, current) || current.is(expected.getBlock()) && MENDED.getOrDefault(pos, 0) >= MAX_MENDS)) {
             return Status.PROBLEM;
         }
         if (!expected.canSurvive(level, pos) || expected.getBlock() instanceof FallingBlock && FallingBlock.isFree(level.getBlockState(pos.below()))
-                || ClientConfig.PLACE_ADJACENT.get() && !hasNeighbour(level, pos)) {
+                || ClientConfig.PLACE_ADJACENT.get() && !hasNeighbour(level, pos) || losesSupport(level, placement, pos, expected)) {
             return Status.UNSUPPORTED;
         }
-        return Status.READY;
+        return readyWith(placement, nextItem(Blocks.AIR.defaultBlockState(), expected), free ? Status.READY : classifyBreaking(level, pos, current));
+    }
+
+    /** Whether the block it would hold on to is going to be broken. */
+    private static boolean losesSupport(final ClientLevel level, final Placement placement, final BlockPos pos, final BlockState expected) {
+        final Direction side = PrintRules.support(expected);
+        if (side == null) {
+            return false;
+        }
+        final BlockPos support = pos.relative(side);
+        final BlockPos local = support.subtract(placement.getOrigin());
+        final BlockState wanted = placement.getSchematic().getBlockState(local);
+        final BlockState current = level.getBlockState(support);
+        return placement.getSchematic().isInside(local) && placement.showsLayer(local.getY()) && !current.is(wanted.getBlock())
+                && !current.is(PrintRules.target(wanted).getBlock()) && mayBreak(level, support, wanted, current);
+    }
+
+    private static Status readyWith(final Placement placement, final Item item, final Status status) {
+        final boolean without = status.isWork() && ClientConfig.SKIP_MISSING.get() && item != Items.AIR
+                && !Minecraft.getInstance().player.getAbilities().instabuild && available(placement, item) == 0;
+        return without ? Status.NO_ITEM : status;
+    }
+
+    private static boolean mayBreak(final ClientLevel level, final BlockPos pos, final BlockState expected, final BlockState current) {
+        final ReplaceMode.Decision decision = ClientConfig.REPLACE_MODE.get().decide(level, pos, expected, current, ClientConfig.PROTECT_BLOCK_ENTITIES.get());
+        return decision == ReplaceMode.Decision.REPLACE || decision == ReplaceMode.Decision.REMOVE || decision == ReplaceMode.Decision.PLACE;
+    }
+
+    private static Status classifyBreaking(final ClientLevel level, final BlockPos pos, final BlockState current) {
+        return Digger.canBreak(level, Minecraft.getInstance().player, pos, current) ? Status.DIG : Status.PROBLEM;
     }
 
     private static boolean hasNeighbour(final ClientLevel level, final BlockPos pos) {
@@ -338,7 +470,7 @@ public final class Printer {
         };
     }
 
-    private static void placeInReach(final ClientLevel level, final LocalPlayer player, final Placement placement, final boolean all) {
+    private static List<BlockPos> inReach(final ClientLevel level, final LocalPlayer player, final Placement placement, final Status wanted) {
         final Vec3 eye = player.getEyePosition();
         final double range = ClientConfig.PLACE_DISTANCE.get();
         final List<BlockPos> targets = new ArrayList<>();
@@ -346,10 +478,16 @@ public final class Printer {
             final BlockPos local = pos.subtract(placement.getOrigin());
             if (placement.getSchematic().isInside(local) && local.getY() <= layer && RETRY_AT.getOrDefault(pos, 0) <= tick
                     && pos.distToCenterSqr(eye) <= range * range && player.canInteractWithBlock(pos, 0)
-                    && classify(level, placement, local) == Status.READY) {
+                    && classify(level, placement, local) == wanted) {
                 targets.add(pos.immutable());
             }
         }
+        return targets;
+    }
+
+    private static void placeInReach(final ClientLevel level, final LocalPlayer player, final Placement placement, final boolean all) {
+        final Vec3 eye = player.getEyePosition();
+        final List<BlockPos> targets = inReach(level, player, placement, Status.READY);
         targets.sort(Comparator.<BlockPos>comparingInt(BlockPos::getY).thenComparingDouble(pos -> pos.distToCenterSqr(eye)));
 
         final int selected = player.getInventory().selected;
@@ -444,17 +582,28 @@ public final class Printer {
             return true;
         }
         for (int slot = Inventory.getSelectionSize(); slot < inventory.items.size(); slot++) {
-            if (Materials.isUsable(inventory.getItem(slot), item) && player.containerMenu == player.inventoryMenu) {
-                final int target = swapSlot(inventory);
+            if (Materials.isUsable(inventory.getItem(slot), item)) {
+                final int target = bringToHotbar(player, slot);
                 if (target == -1) {
                     return false;
                 }
-                minecraft.gameMode.handleInventoryMouseClick(player.inventoryMenu.containerId, slot, target, ClickType.SWAP, player);
                 inventory.selected = target;
                 return true;
             }
         }
         return false;
+    }
+
+    /** Returns the hotbar slot where the item is now, or -1 if there is no slot for it. */
+    static int bringToHotbar(final LocalPlayer player, final int slot) {
+        if (Inventory.isHotbarSlot(slot)) {
+            return slot;
+        }
+        final int target = player.containerMenu == player.inventoryMenu ? swapSlot(player.getInventory()) : -1;
+        if (target != -1) {
+            Minecraft.getInstance().gameMode.handleInventoryMouseClick(player.inventoryMenu.containerId, slot, target, ClickType.SWAP, player);
+        }
+        return target;
     }
 
     /** An empty hotbar slot, or else the next one the player allows to be used. */
@@ -515,6 +664,9 @@ public final class Printer {
                 .forEach(entry -> lines.add(Component.translatable("schematica.printer.missing", entry.getValue(), entry.getKey().getDescription()).withStyle(ChatFormatting.RED)));
         if (nearest != null && nearest.distToCenterSqr(player.getEyePosition()) > Math.pow(ClientConfig.PLACE_DISTANCE.get(), 2)) {
             lines.add(Component.translatable("schematica.printer.nearest", nearest.toShortString()).withStyle(ChatFormatting.YELLOW));
+        }
+        if (skipped > 0) {
+            lines.add(Component.translatable("schematica.printer.skipped", skipped).withStyle(ChatFormatting.YELLOW));
         }
         if (problems > 0) {
             lines.add(Component.translatable("schematica.printer.problems", problems).withStyle(ChatFormatting.YELLOW));

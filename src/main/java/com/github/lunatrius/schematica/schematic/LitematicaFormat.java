@@ -7,7 +7,6 @@ import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.util.datafix.fixes.References;
-import net.minecraft.world.level.block.state.BlockState;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -77,12 +76,8 @@ final class LitematicaFormat {
         }
         final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (int i = 0; i < volume; i++) {
-            final BlockState state = palette.use(unpack(packed, bits, i));
-            // Regions may overlap, so air must not erase another region.
-            if (!state.isAir()) {
-                pos.setWithOffset(offset, i % width, i / width / length, i / width % length);
-                schematic.setBlockState(pos, state);
-            }
+            pos.setWithOffset(offset, i % width, i / width / length, i / width % length);
+            palette.place(schematic, pos, unpack(packed, bits, i));
         }
         palette.addUnknownTo(unknown);
     }

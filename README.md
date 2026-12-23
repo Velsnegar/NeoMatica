@@ -5,6 +5,12 @@ An unofficial port of [Schematica](https://github.com/Lunatrius/Schematica) by L
 Reads `.nbt` (structure blocks, Create), `.schematic` (Minecraft 1.12 and older), `.litematic` (Litematica) and
 `.schem` (WorldEdit, Sponge) files, and saves `.nbt`.
 
+Everything is in one window with a tab for each task. Drag the window by the bar with the schematic name, pull at its edges or
+corners to resize it, and double-click the bar to restore it. Before printing, choose what may happen to blocks that are already
+there (the same four modes as Create's schematicannon), whether chests and machines are protected, and whether to go on
+without missing items. In survival mode the printer breaks what is in the way with your best tool. The Swap tab exchanges
+one kind of block for another, including blocks of mods you do not have.
+
 See `NOTICE.md` for credits and licenses.
 
 ## Building
@@ -23,4 +29,4 @@ Unix socket directory at another existing folder before running it:
 - [x] Stage 2: render the preview
 - [x] Stage 3: save schematics
 - [x] Stage 4: printer, supply chests
-- [ ] Stage 5: materials (done), flip/rotate (done), replace, server downloads
+- [ ] Stage 5: materials (done), flip/rotate (done), replace (done), server downloads

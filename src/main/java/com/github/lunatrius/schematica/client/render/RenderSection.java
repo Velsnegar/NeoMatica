@@ -1,6 +1,7 @@
 package com.github.lunatrius.schematica.client.render;
 
 import com.github.lunatrius.schematica.Schematica;
+import com.github.lunatrius.schematica.client.Chunks;
 import com.github.lunatrius.schematica.client.Placement;
 import com.github.lunatrius.schematica.config.ClientConfig;
 import com.github.lunatrius.schematica.schematic.BlockComparison;
@@ -208,7 +209,7 @@ final class RenderSection implements AutoCloseable {
         final Placement placement = view.placement();
         final BlockPos local = pos.subtract(placement.getOrigin());
         if (!placement.getSchematic().isInside(local) || !placement.showsLayer(local.getY())
-                || !view.level().hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) {
+                || !Chunks.isLoaded(view.level(), pos.getX() >> 4, pos.getZ() >> 4)) {
             return null;
         }
         final BlockState expected = placement.getSchematic().getBlockState(local);

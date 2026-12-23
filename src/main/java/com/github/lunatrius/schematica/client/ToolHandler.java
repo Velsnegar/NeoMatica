@@ -2,6 +2,7 @@ package com.github.lunatrius.schematica.client;
 
 import com.github.lunatrius.schematica.client.AreaSelection.Part;
 import com.github.lunatrius.schematica.client.printer.Printer;
+import com.github.lunatrius.schematica.client.gui.Ui;
 import com.github.lunatrius.schematica.config.ClientConfig;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -184,11 +185,16 @@ public final class ToolHandler {
         }
         lines.addAll(Printer.describe());
 
-        int y = 4;
+        if (lines.isEmpty()) {
+            return;
+        }
+        final int width = lines.stream().mapToInt(minecraft.font::width).max().orElse(0);
+        Ui.box(event.getGuiGraphics(), 4, 4, width + 13, lines.size() * 11 + 7, 0xB01B212C, 0xB00A0D13);
+        event.getGuiGraphics().fill(5, 5, 7, lines.size() * 11 + 10, Ui.ACCENT);
+        int y = 8;
         for (final Component line : lines) {
-            event.getGuiGraphics().fill(2, y - 1, 6 + minecraft.font.width(line), y + 9, 0x80000000);
-            event.getGuiGraphics().drawString(minecraft.font, line, 4, y, 0xFFFFFF);
-            y += 10;
+            event.getGuiGraphics().drawString(minecraft.font, line, 11, y, 0xFFFFFF);
+            y += 11;
         }
     }
 

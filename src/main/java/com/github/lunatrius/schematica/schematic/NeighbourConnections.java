@@ -16,6 +16,9 @@ import net.minecraft.world.level.block.state.properties.ChestType;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
+import java.util.BitSet;
+import java.util.IdentityHashMap;
+import java.util.Map;
 
 /**
  * Old versions worked out fence, wall, stair and chest shapes while drawing, so old files do not contain them. The game
@@ -34,16 +37,54 @@ final class NeighbourConnections {
                 if (state.getBlock() instanceof ChestBlock) {
                     joinChest(schematic, pos, state);
                 } else if (isConnecting(state.getBlock())) {
-                    BlockState updated = state;
-                    for (final Direction direction : Direction.values()) {
-                        final BlockPos neighbour = pos.relative(direction);
-                        updated = updated.updateShape(direction, schematic.getBlockState(neighbour), level, pos.immutable(), neighbour);
-                    }
-                    if (updated.is(state.getBlock())) { // never let an unsupported block pop off
-                        schematic.setBlockState(pos, updated);
-                    }
+                    connect(schematic, level, pos, state);
                 }
             }
+        }
+    }
+
+    /** Only for the changed blocks and those next to them. */
+    static void reconnect(final Schematic schematic, final BitSet changed) {
+        if (changed.isEmpty()) {
+            return;
+        }
+        final LevelAccessor level = view(schematic);
+        final Map<Block, Boolean> connecting = new IdentityHashMap<>();
+        for (int pass = 0; pass < 2; pass++) {
+            for (final BlockPos pos : BlockPos.betweenClosed(0, 0, 0,
+                    schematic.getWidth() - 1, schematic.getHeight() - 1, schematic.getLength() - 1)) {
+                final BlockState state = schematic.getBlockState(pos);
+                if (connecting.computeIfAbsent(state.getBlock(), NeighbourConnections::isConnecting) && isNear(schematic, changed, pos)) {
+                    connect(schematic, level, pos, state);
+                }
+            }
+            if (!connecting.containsValue(true)) {
+                return;
+            }
+        }
+    }
+
+    private static boolean isNear(final Schematic schematic, final BitSet changed, final BlockPos pos) {
+        if (changed.get(schematic.index(pos))) {
+            return true;
+        }
+        for (final Direction direction : Direction.values()) {
+            final BlockPos neighbour = pos.relative(direction);
+            if (schematic.isInside(neighbour) && changed.get(schematic.index(neighbour))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void connect(final Schematic schematic, final LevelAccessor level, final BlockPos pos, final BlockState state) {
+        BlockState updated = state;
+        for (final Direction direction : Direction.values()) {
+            final BlockPos neighbour = pos.relative(direction);
+            updated = updated.updateShape(direction, schematic.getBlockState(neighbour), level, pos.immutable(), neighbour);
+        }
+        if (updated.is(state.getBlock())) { // never let an unsupported block pop off
+            schematic.setBlockState(pos, updated);
         }
     }
 

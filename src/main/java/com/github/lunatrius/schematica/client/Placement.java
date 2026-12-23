@@ -2,15 +2,28 @@ package com.github.lunatrius.schematica.client;
 
 import com.github.lunatrius.schematica.client.printer.Printer;
 import com.github.lunatrius.schematica.client.render.SchematicRenderer;
+import com.github.lunatrius.schematica.schematic.BlockSwaps;
 import com.github.lunatrius.schematica.schematic.Schematic;
 import com.github.lunatrius.schematica.schematic.SchematicTransform;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.Block;
+
+import javax.annotation.Nullable;
+import java.util.Collections;
+import java.util.Map;
 
 /** A schematic placed in the world, with how much of it is shown. */
 public final class Placement {
+    private final String name;
     private final Materials materials;
+    /** As it was loaded. The one in use is made from this by exchanging blocks, then mirroring, then turning. */
+    private final Schematic original;
+    private final Map<String, Block> swaps;
+    private boolean mirrored;
+    private int turns;
     private Schematic schematic;
     private BlockPos origin = BlockPos.ZERO;
     private LayerMode layerMode = LayerMode.ALL;
@@ -20,8 +33,44 @@ public final class Placement {
     private boolean sideways;
 
     Placement(final String name, final Schematic schematic) {
-        this.schematic = schematic;
-        this.materials = new Materials(name, schematic);
+        this.name = name;
+        this.original = schematic;
+        this.swaps = SwapStore.read(name);
+        this.schematic = BlockSwaps.apply(schematic, this.swaps);
+        this.materials = new Materials(name, this.schematic);
+    }
+
+    public String getName() {
+        return this.name;
+    }
+
+    public Schematic getOriginal() {
+        return this.original;
+    }
+
+    /** The replacement for each exchanged block, by the name of the original. Air leaves the block out. */
+    public Map<String, Block> getSwaps() {
+        return Collections.unmodifiableMap(this.swaps);
+    }
+
+    /** @param target null to use the original block again */
+    public void swap(final String source, @Nullable final Block target) {
+        if (target == null) {
+            this.swaps.remove(source);
+        } else {
+            this.swaps.put(source, target);
+        }
+        SwapStore.write(this.name, this.swaps);
+
+        Schematic result = BlockSwaps.apply(this.original, this.swaps);
+        if (this.mirrored) {
+            result = SchematicTransform.mirror(result, Direction.Axis.X);
+        }
+        for (int i = 0; i < this.turns; i++) {
+            result = SchematicTransform.rotate(result);
+        }
+        this.materials.update(result);
+        replace(result);
     }
 
     public Schematic getSchematic() {
@@ -66,13 +115,19 @@ public final class Placement {
         // Rounded so that the second turn takes back exactly what the first one moved.
         final int shift = this.sideways ? -Math.floorDiv(-difference, 2) : Math.floorDiv(difference, 2);
         this.sideways = !this.sideways;
+        this.turns = this.turns + 1 & 3;
         this.origin = this.origin.offset(shift, 0, -shift);
         replace(SchematicTransform.rotate(this.schematic));
     }
 
     /** Swaps left and right as seen by the player. */
     public void mirror(final Player player) {
-        replace(SchematicTransform.mirror(this.schematic, player.getDirection().getClockWise().getAxis()));
+        final Direction.Axis axis = player.getDirection().getClockWise().getAxis();
+        // Mirroring a turned building is the same as turning the mirrored one the other way. Mirroring along Z is
+        // the same as along X and half a turn.
+        this.mirrored = !this.mirrored;
+        this.turns = (axis == Direction.Axis.X ? 4 : 2) - this.turns & 3;
+        replace(SchematicTransform.mirror(this.schematic, axis));
     }
 
     private void replace(final Schematic transformed) {

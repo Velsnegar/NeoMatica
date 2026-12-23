@@ -45,7 +45,7 @@ public final class SchematicSaver {
         }
         for (int x = box.minX() >> 4; x <= box.maxX() >> 4; x++) {
             for (int z = box.minZ() >> 4; z <= box.maxZ() >> 4; z++) {
-                if (!minecraft.level.hasChunk(x, z)) {
+                if (!Chunks.isLoaded(minecraft.level, x, z)) {
                     fail(Component.translatable("schematica.message.saveUnloaded"));
                     return;
                 }

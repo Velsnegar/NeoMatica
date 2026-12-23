@@ -1,5 +1,6 @@
 package com.github.lunatrius.schematica.config;
 
+import com.github.lunatrius.schematica.schematic.ReplaceMode;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
@@ -35,8 +36,9 @@ public final class ClientConfig {
     public static final ModConfigSpec.IntValue TIMEOUT;
     public static final ModConfigSpec.IntValue PLACE_DISTANCE;
     public static final ModConfigSpec.BooleanValue PLACE_INSTANTLY;
-    public static final ModConfigSpec.BooleanValue DESTROY_BLOCKS;
-    public static final ModConfigSpec.BooleanValue DESTROY_INSTANTLY;
+    public static final ModConfigSpec.EnumValue<ReplaceMode> REPLACE_MODE;
+    public static final ModConfigSpec.BooleanValue PROTECT_BLOCK_ENTITIES;
+    public static final ModConfigSpec.BooleanValue SKIP_MISSING;
     public static final ModConfigSpec.BooleanValue PLACE_ADJACENT;
     public static final List<ModConfigSpec.BooleanValue> SWAP_SLOTS;
     public static final ModConfigSpec.BooleanValue LAYER_BY_LAYER;
@@ -81,8 +83,9 @@ public final class ClientConfig {
         TIMEOUT = option("timeout", "Timeout before re-trying failed blocks.").defineInRange("timeout", 10, 0, 100);
         PLACE_DISTANCE = option("placeDistance", "Maximum placement distance.").defineInRange("placeDistance", 5, 1, 5);
         PLACE_INSTANTLY = option("placeInstantly", "Place all blocks that can be placed in one tick.").define("placeInstantly", false);
-        DESTROY_BLOCKS = option("destroyBlocks", "The printer will destroy blocks (creative mode only).").define("destroyBlocks", false);
-        DESTROY_INSTANTLY = option("destroyInstantly", "Destroy all blocks that can be destroyed in one tick.").define("destroyInstantly", false);
+        REPLACE_MODE = option("replaceMode", "What the printer may do to blocks that are already there.").defineEnum("replaceMode", ReplaceMode.KEEP_SOLID);
+        PROTECT_BLOCK_ENTITIES = option("protectBlockEntities", "The printer never replaces blocks that hold data, such as chests.").define("protectBlockEntities", true);
+        SKIP_MISSING = option("skipMissing", "In survival mode, go on without the blocks the player does not have.").define("skipMissing", false);
         PLACE_ADJACENT = option("placeAdjacent", "Place blocks only if there is an adjacent block next to them.").define("placeAdjacent", true);
         BUILDER.translation(LANG + "category.printer.swapslots").push("swapslots");
         final List<ModConfigSpec.BooleanValue> slots = new ArrayList<>();

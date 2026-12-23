@@ -35,13 +35,13 @@ final class StructureFormat {
                 ? tag.getList("palettes", Tag.TAG_LIST).getList(0)
                 : tag.getList("palette", Tag.TAG_COMPOUND);
         final BlockState[] states = new BlockState[palette.size()];
-        final String[] unknownNames = new String[palette.size()];
+        final CompoundTag[] unknownEntries = new CompoundTag[palette.size()];
         for (int i = 0; i < states.length; i++) {
             final CompoundTag entry = palette.getCompound(i);
             states[i] = NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), entry);
             final ResourceLocation id = ResourceLocation.tryParse(entry.getString("Name"));
             if (id == null || !BuiltInRegistries.BLOCK.containsKey(id)) {
-                unknownNames[i] = entry.getString("Name");
+                unknownEntries[i] = entry;
             }
         }
 
@@ -56,8 +56,9 @@ final class StructureFormat {
             final ListTag posTag = block.getList("pos", Tag.TAG_INT);
             final BlockPos pos = new BlockPos(posTag.getInt(0), posTag.getInt(1), posTag.getInt(2));
             schematic.setBlockState(pos, states[state]);
-            if (unknownNames[state] != null) {
-                unknown.merge(unknownNames[state], 1, Integer::sum);
+            if (unknownEntries[state] != null) {
+                unknown.merge(unknownEntries[state].getString("Name"), 1, Integer::sum);
+                schematic.setUnknownBlock(pos, unknownEntries[state]);
             } else if (block.contains("nbt", Tag.TAG_COMPOUND)) {
                 final CompoundTag blockEntity = block.getCompound("nbt");
                 blockEntity.putInt("x", pos.getX());

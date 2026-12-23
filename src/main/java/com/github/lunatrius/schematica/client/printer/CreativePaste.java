@@ -7,6 +7,7 @@ import com.github.lunatrius.schematica.client.Placement;
 import com.github.lunatrius.schematica.config.ClientConfig;
 import com.github.lunatrius.schematica.schematic.BlockComparison;
 import com.github.lunatrius.schematica.schematic.PrintRules;
+import com.github.lunatrius.schematica.schematic.ReplaceMode;
 import com.github.lunatrius.schematica.schematic.Schematic;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -60,7 +61,8 @@ public final class CreativePaste {
     private final BlockPos origin;
     private final LayerMode layerMode;
     private final int layer;
-    private final boolean replace;
+    private final ReplaceMode mode;
+    private final boolean protect;
     private final Set<Item> ignored;
     private final Map<BlockState, Boolean> skipped = new IdentityHashMap<>();
     private final Deque<CompletableFuture<?>> light = new ArrayDeque<>();
@@ -69,7 +71,8 @@ public final class CreativePaste {
     private final int minChunkZ;
     private final int chunksX;
     private final int chunks;
-    private int chunk;
+    /** Also read by the client, for the progress. */
+    private volatile int chunk;
     private int y;
     private int ticks;
     private boolean froze;
@@ -84,7 +87,8 @@ public final class CreativePaste {
         this.origin = placement.getOrigin();
         this.layerMode = placement.getLayerMode();
         this.layer = placement.getLayer();
-        this.replace = ClientConfig.DESTROY_BLOCKS.get();
+        this.mode = ClientConfig.REPLACE_MODE.get();
+        this.protect = ClientConfig.PROTECT_BLOCK_ENTITIES.get();
         this.ignored = placement.getMaterials().getItems().stream()
                 .filter(item -> placement.getMaterials().has(Materials.Mark.IGNORED, item)).collect(Collectors.toSet());
         this.minChunkX = SectionPos.blockToSectionCoord(this.origin.getX());
@@ -93,13 +97,19 @@ public final class CreativePaste {
         this.chunks = this.chunksX * (SectionPos.blockToSectionCoord(this.origin.getZ() + this.schematic.getLength() - 1) - this.minChunkZ + 1);
     }
 
-    static boolean isPossible() {
+    public static boolean isPossible() {
         final Minecraft minecraft = Minecraft.getInstance();
         return minecraft.getSingleplayerServer() != null && minecraft.player != null && minecraft.player.getAbilities().instabuild;
     }
 
-    static boolean isRunning() {
+    public static boolean isRunning() {
         return running != null;
+    }
+
+    /** From 0 to 1. */
+    public static float getProgress() {
+        final CreativePaste paste = running;
+        return paste == null ? 0 : (float) paste.chunk / paste.chunks;
     }
 
     static void start(final Placement placement) {
@@ -212,20 +222,22 @@ public final class CreativePaste {
 
     private void pasteBlock(final BlockPos local) {
         final BlockState expected = this.schematic.getBlockState(local);
-        if (expected.isAir() && !this.replace) {
+        if (expected.isAir() && this.mode != ReplaceMode.SOLID_WITH_EMPTY) {
             return;
         }
         final BlockPos pos = local.offset(this.origin);
         final BlockState current = this.level.getBlockState(pos);
-        if (BlockComparison.matches(expected, current)
+        final ReplaceMode.Decision decision = this.mode.decide(this.level, pos, expected, current, this.protect);
+        if (decision == ReplaceMode.Decision.NOTHING
                 || this.skipped.computeIfAbsent(expected, state -> PrintRules.cost(state).keySet().stream().anyMatch(this.ignored::contains))) {
             return;
         }
-        if (!this.replace && !current.canBeReplaced()) {
+        if (decision == ReplaceMode.Decision.BLOCKED) {
             this.blocked++;
             return;
         }
         Clearable.tryClear(this.level.getBlockEntity(pos));
+        removeOtherHalf(pos, current);
         // The states are complete, so neighbours must not change them or let them drop while half is missing.
         this.level.setBlock(pos, expected, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
         if (expected.getBlock() instanceof FallingBlock) {
@@ -247,20 +259,33 @@ public final class CreativePaste {
         }
     }
 
-/**
- * Create saves which neighbour turns a block, by its place in the old world. Here that would break the machine, while
- * without it Create finds out again.
- */
-private static CompoundTag withoutRotation(final CompoundTag original) {
-    if (!original.contains("NeedsSpeedUpdate") && !original.contains("Network", Tag.TAG_COMPOUND)) {
-        return original;
+    /** A door, tall plant or bed that loses one half must not leave the other one standing. */
+    private void removeOtherHalf(final BlockPos pos, final BlockState current) {
+        final BlockPos otherPos = PrintRules.otherHalf(pos, current);
+        if (otherPos == null) {
+            return;
+        }
+        final BlockState other = this.level.getBlockState(otherPos);
+        if (other.is(current.getBlock()) && pos.equals(PrintRules.otherHalf(otherPos, other))
+                && !BlockComparison.matches(this.schematic.getBlockState(otherPos.subtract(this.origin)), other)) {
+            this.level.setBlock(otherPos, other.getFluidState().createLegacyBlock(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        }
     }
-    final CompoundTag tag = original.copy();
-    ROTATION_TAGS.forEach(tag::remove);
-    return tag;
-}
 
-private void addEntities() {
+    /**
+     * Create saves which neighbour turns a block, by its place in the old world. Here that would break the machine, while
+     * without it Create finds out again.
+     */
+    private static CompoundTag withoutRotation(final CompoundTag original) {
+        if (!original.contains("NeedsSpeedUpdate") && !original.contains("Network", Tag.TAG_COMPOUND)) {
+            return original;
+        }
+        final CompoundTag tag = original.copy();
+        ROTATION_TAGS.forEach(tag::remove);
+        return tag;
+    }
+
+    private void addEntities() {
         // Without new blocks this is a repeated print, which would only double the entities.
         if (this.placed > 0 && this.layerMode == LayerMode.ALL) {
             for (final CompoundTag original : this.schematic.getEntities()) {

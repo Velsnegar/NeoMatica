@@ -3,7 +3,9 @@ package com.github.lunatrius.schematica.client;
 import com.github.lunatrius.schematica.client.gui.ControlScreen;
 import com.github.lunatrius.schematica.client.gui.LoadScreen;
 import com.github.lunatrius.schematica.client.gui.MaterialsScreen;
+import com.github.lunatrius.schematica.client.gui.PrintScreen;
 import com.github.lunatrius.schematica.client.gui.SaveScreen;
+import com.github.lunatrius.schematica.client.gui.SwapScreen;
 import com.github.lunatrius.schematica.client.printer.CreativePaste;
 import com.github.lunatrius.schematica.client.printer.Printer;
 import com.github.lunatrius.schematica.client.render.SchematicRenderer;
@@ -46,9 +48,13 @@ final class ClientEvents {
         openOnPress(KeyBindings.SAVE, SaveScreen::new);
         openOnPress(KeyBindings.CONTROL, ControlScreen::new);
         openOnPress(KeyBindings.MATERIALS, MaterialsScreen::new);
+        openOnPress(KeyBindings.SWAP, SwapScreen::new);
         while (KeyBindings.PRINTER_TOGGLE.consumeClick()) {
-            if (Minecraft.getInstance().player != null) {
+            final Minecraft minecraft = Minecraft.getInstance();
+            if (Printer.isEnabled() || CreativePaste.isRunning()) {
                 Printer.toggle();
+            } else if (minecraft.screen == null && minecraft.player != null) {
+                minecraft.setScreen(new PrintScreen()); // the same key starts it there
             }
         }
         onPress(KeyBindings.LAYER_INC, placement -> changeLayer(placement, 1));

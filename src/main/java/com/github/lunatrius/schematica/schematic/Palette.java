@@ -1,6 +1,7 @@
 package com.github.lunatrius.schematica.schematic;
 
 import com.mojang.datafixers.DataFixer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -18,13 +19,13 @@ import java.util.TreeMap;
 final class Palette {
     private final BlockState[] states;
     /** Null for blocks that exist. */
-    private final String[] unknownNames;
+    private final CompoundTag[] unknownEntries;
     private final int[] unknownCounts;
 
     /** @param entries block states in the form the game saves them, with "Name" and "Properties" */
     Palette(final ListTag entries, final DataFixer fixer, final int version) {
         this.states = new BlockState[entries.size()];
-        this.unknownNames = new String[entries.size()];
+        this.unknownEntries = new CompoundTag[entries.size()];
         this.unknownCounts = new int[entries.size()];
         for (int i = 0; i < this.states.length; i++) {
             final CompoundTag original = entries.getCompound(i);
@@ -35,7 +36,7 @@ final class Palette {
                 this.states[i] = NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), entry);
             } else {
                 this.states[i] = Blocks.AIR.defaultBlockState();
-                this.unknownNames[i] = entry.getString("Name");
+                this.unknownEntries[i] = entry;
             }
         }
     }
@@ -44,21 +45,23 @@ final class Palette {
         return this.states.length;
     }
 
-    /** The state to place for one block of the file. */
-    BlockState use(final int index) throws IOException {
+    /** Puts one block of the file into the schematic. Air changes nothing, because regions may overlap. */
+    void place(final Schematic schematic, final BlockPos pos, final int index) throws IOException {
         if (index < 0 || index >= this.states.length) {
             throw new IOException("Block state " + index + " is not in the palette");
         }
-        if (this.unknownNames[index] != null) {
+        if (this.unknownEntries[index] != null) {
             this.unknownCounts[index]++;
+            schematic.setUnknownBlock(pos, this.unknownEntries[index]);
+        } else if (!this.states[index].isAir()) {
+            schematic.setBlockState(pos, this.states[index]);
         }
-        return this.states[index];
     }
 
     void addUnknownTo(final Map<String, Integer> unknown) {
         for (int i = 0; i < this.states.length; i++) {
             if (this.unknownCounts[i] > 0) {
-                unknown.merge(this.unknownNames[i], this.unknownCounts[i], Integer::sum);
+                unknown.merge(this.unknownEntries[i].getString("Name"), this.unknownCounts[i], Integer::sum);
             }
         }
     }

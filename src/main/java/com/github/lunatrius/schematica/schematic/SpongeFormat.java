@@ -112,7 +112,7 @@ final class SpongeFormat {
                 shift += 7;
             } while (next < 0);
             pos.set(i % width, i / width / length, i / width % length);
-            schematic.setBlockState(pos, palette.use(value));
+            palette.place(schematic, pos, value);
         }
     }
 

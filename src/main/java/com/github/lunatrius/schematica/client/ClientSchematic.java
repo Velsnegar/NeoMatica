@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 
 /** The schematic the player is working with. Only touched from the client thread. */
@@ -27,7 +28,8 @@ public final class ClientSchematic {
     /** Changes with every load or unload so that a slow, outdated load is dropped. */
     private static int generation;
 
-    private record Result(Map<String, Integer> unknown, int unknownCount, Placement placement, int blocks) {}
+    /** @param unknown blocks that do not exist in this game and have no replacement */
+    private record Result(Map<String, Integer> unknown, Placement placement, int blocks) {}
 
     private ClientSchematic() {}
 
@@ -60,7 +62,10 @@ public final class ClientSchematic {
             try {
                 final LoadedSchematic loaded = SchematicReader.read(path, minecraft.getFixerUpper());
                 // Also prepared here, because it counts every block.
-                return new Result(loaded.unknownBlocks(), loaded.unknownBlockCount(), new Placement(name, loaded.schematic()), loaded.schematic().countBlocks());
+                final Placement placement = new Placement(name, loaded.schematic());
+                final Map<String, Integer> unknown = new TreeMap<>(loaded.unknownBlocks());
+                unknown.keySet().removeAll(placement.getSwaps().keySet());
+                return new Result(unknown, placement, placement.getSchematic().countBlocks());
             } catch (final IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -89,10 +94,13 @@ public final class ClientSchematic {
         Schematica.LOGGER.info("Loaded {} ({}x{}x{}, {} blocks)", name, schematic.getWidth(), schematic.getHeight(), schematic.getLength(), result.blocks);
         tell(Component.translatable("schematica.message.loaded", name,
                 schematic.getWidth(), schematic.getHeight(), schematic.getLength(), result.blocks));
+        if (!result.placement.getSwaps().isEmpty()) {
+            tell(Component.translatable("schematica.message.swapsApplied", result.placement.getSwaps().size()));
+        }
         if (!result.unknown.isEmpty()) {
             Schematica.LOGGER.warn("Unknown blocks in {}: {}", name, result.unknown);
-            tell(Component.translatable("schematica.message.unknownBlocks", result.unknownCount,
-                    String.join(", ", result.unknown.keySet().stream().limit(5).toList())).withStyle(ChatFormatting.YELLOW));
+            tell(Component.translatable("schematica.message.unknownBlocks", result.unknown.values().stream().mapToInt(Integer::intValue).sum(),
+                    String.join(", ", result.unknown.keySet().stream().limit(5).toList()), (KeyBindings.SWAP.isUnbound() ? KeyBindings.CONTROL : KeyBindings.SWAP).getTranslatedKeyMessage()).withStyle(ChatFormatting.YELLOW));
         }
     }
 

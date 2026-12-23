@@ -5,12 +5,11 @@ import com.github.lunatrius.schematica.client.ClientSchematic;
 import com.github.lunatrius.schematica.config.ClientConfig;
 import com.github.lunatrius.schematica.schematic.SchematicReader;
 import net.minecraft.Util;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.ObjectSelectionList;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.network.chat.CommonComponents;
+import net.minecraft.client.gui.components.ContainerObjectSelectionList;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.narration.NarratableEntry;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -19,84 +18,107 @@ import javax.annotation.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Stream;
 
 /** Lists the schematic folder and loads the chosen file. */
-public class LoadScreen extends Screen {
-    private static final Component FOLDER_INFO = Component.translatable("schematica.gui.folderInfo");
-    private static final Component NO_SCHEMATIC = Component.translatable("schematica.gui.noschematic");
+public class LoadScreen extends ModScreen {
+    private record FileInfo(Path path, String label, boolean isDirectory, long bytes) {}
 
     private final Path root = ClientConfig.getSchematicDirectory();
     private Path directory = this.root;
+    private List<FileInfo> files = List.of();
+    private EditBox search;
     private FileList list;
-    private Button loadButton;
+    private UiButton loadButton;
 
     public LoadScreen() {
-        super(Component.translatable("schematica.gui.title"));
+        super(Tab.LOAD);
     }
 
     @Override
-    protected void init() {
-        try {
-            Files.createDirectories(this.root);
-        } catch (final IOException e) {
-            Schematica.LOGGER.error("Could not create the schematic directory {}", this.root, e);
+    void initContent() {
+        final String text = this.search == null ? "" : this.search.getValue();
+        this.search = addRenderableWidget(new EditBox(this.font, this.x, this.y, this.w, 16, Component.translatable("schematica.gui.search")));
+        this.search.setHint(Component.translatable("schematica.gui.search").withColor(Ui.FAINT));
+        this.search.setValue(text);
+        this.search.setResponder(value -> this.list.fill());
+        final FileList before = this.list;
+        this.list = addRenderableWidget(new FileList(this.x, this.y + 32, this.w, this.h - 32 - 25));
+        final int width = (this.w - GAP) / 2;
+        addRenderableWidget(new UiButton(this.x, bottom() - 20, width, 20, Component.translatable("schematica.gui.openFolder"),
+                () -> Util.getPlatform().openPath(this.directory)));
+        this.loadButton = addRenderableWidget(new UiButton(this.x + this.w - width, bottom() - 20, width, 20, Component.translatable("schematica.gui.load"),
+                () -> activate(this.list.getSelected())).fill(Ui.GO));
+        if (before == null) {
+            read();
+        } else {
+            this.list.fill();
+            this.list.setScrollAmount(before.getScrollAmount());
+            final FileInfo selected = before.getSelected() == null ? null : before.getSelected().file;
+            this.list.children().stream().filter(entry -> entry.file == selected).findFirst().ifPresent(this.list::setSelected);
         }
-
-        this.list = addRenderableWidget(new FileList(this.minecraft, this.width, this.height - 68, 20));
-        final int y = this.height - 40;
-        addRenderableWidget(Button.builder(Component.translatable("schematica.gui.openFolder"),
-                button -> Util.getPlatform().openPath(this.root)).bounds(this.width / 2 - 154, y, 140, 20).build());
-        this.loadButton = addRenderableWidget(Button.builder(Component.translatable("schematica.gui.load"),
-                button -> activate(this.list.getSelected())).bounds(this.width / 2 - 10, y, 80, 20).build());
-        addRenderableWidget(Button.builder(CommonComponents.GUI_CANCEL,
-                button -> onClose()).bounds(this.width / 2 + 74, y, 80, 20).build());
-        refresh();
     }
 
-    private void refresh() {
-        this.list.show(this.directory);
-        this.loadButton.active = false;
+    private void read() {
+        final List<FileInfo> found = new ArrayList<>();
+        try {
+            Files.createDirectories(this.root);
+            try (Stream<Path> stream = Files.list(this.directory)) {
+                for (final Path path : stream.toList()) {
+                    final String name = path.getFileName().toString();
+                    if (Files.isDirectory(path)) {
+                        found.add(new FileInfo(path, name + "/", true, 0));
+                    } else if (Files.isRegularFile(path) && SchematicReader.isSchematicFile(path)) {
+                        found.add(new FileInfo(path, name, false, Files.size(path)));
+                    }
+                }
+            }
+        } catch (final IOException e) {
+            Schematica.LOGGER.error("Could not list {}", this.directory, e);
+        }
+        found.sort(Comparator.comparing((FileInfo file) -> !file.isDirectory).thenComparing(FileInfo::label, String.CASE_INSENSITIVE_ORDER));
+        if (!this.directory.equals(this.root)) {
+            found.addFirst(new FileInfo(this.directory.getParent(), "..", true, 0));
+        }
+        this.files = found;
+        this.list.fill();
     }
 
     private void activate(@Nullable final FileEntry entry) {
         if (entry == null) {
             return;
         }
-        if (entry.isDirectory) {
-            this.directory = entry.path;
-            refresh();
+        if (entry.file.isDirectory) {
+            this.directory = entry.file.path;
+            this.search.setValue("");
+            read();
         } else {
             onClose();
-            ClientSchematic.load(entry.path);
+            ClientSchematic.load(entry.file.path);
         }
     }
 
     @Override
-    public void render(final GuiGraphics graphics, final int mouseX, final int mouseY, final float partialTick) {
-        super.render(graphics, mouseX, mouseY, partialTick);
-        graphics.drawCenteredString(this.font, this.title, this.width / 2, 6, 0xFFFFFF);
-        graphics.drawCenteredString(this.font, FOLDER_INFO, this.width / 2, this.height - 14, 0x808080);
+    void renderContent(final GuiGraphics graphics, final int mouseX, final int mouseY) {
+        final Path place = this.root.getParent() == null ? this.directory : this.root.getParent().relativize(this.directory);
+        Ui.text(graphics, this.font, Component.literal(place.toString().replace('\\', '/') + "/"), this.x, this.y + 21, this.w, Ui.DIM);
         if (this.list.children().isEmpty()) {
-            graphics.drawCenteredString(this.font, NO_SCHEMATIC, this.width / 2, this.height / 2 - 20, 0xA0A0A0);
+            graphics.drawCenteredString(this.font, Component.translatable(this.files.isEmpty() ? "schematica.gui.emptyfolder" : "schematica.gui.nothingfound"),
+                    this.x + this.w / 2, this.y + this.h / 2, Ui.DIM);
         }
     }
 
-    @Override
-    public boolean isPauseScreen() {
-        return false;
+    private static String size(final long bytes) {
+        return bytes < 1024 * 1024 ? Ui.number(Math.max(1, bytes / 1024)) + " KB" : String.format("%.1f MB", bytes / 1048576.0);
     }
 
-    private class FileList extends ObjectSelectionList<FileEntry> {
-        FileList(final Minecraft minecraft, final int width, final int height, final int y) {
-            super(minecraft, width, height, y, 20);
-        }
-
-        @Override
-        public int getRowWidth() {
-            return 300;
+    private final class FileList extends UiList<FileEntry> {
+        FileList(final int x, final int y, final int width, final int height) {
+            super(x, y, width, height, 20);
         }
 
         @Override
@@ -105,61 +127,67 @@ public class LoadScreen extends Screen {
             LoadScreen.this.loadButton.active = entry != null;
         }
 
-        void show(final Path directory) {
-            clearEntries();
-            super.setSelected(null);
+        void fill() {
+            final String wanted = LoadScreen.this.search.getValue().strip().toLowerCase(Locale.ROOT);
+            replaceEntries(LoadScreen.this.files.stream().filter(file -> file.label.toLowerCase(Locale.ROOT).contains(wanted)).map(FileEntry::new).toList());
+            setSelected(null);
+            setFocused(null);
             setScrollAmount(0);
-            if (!directory.equals(LoadScreen.this.root)) {
-                addEntry(new FileEntry(directory.getParent(), "..", true));
-            }
-            try (Stream<Path> stream = Files.list(directory)) {
-                final List<Path> paths = stream
-                        .sorted(Comparator.comparing((Path path) -> path.getFileName().toString(), String.CASE_INSENSITIVE_ORDER))
-                        .toList();
-                paths.stream().filter(Files::isDirectory)
-                        .forEach(path -> addEntry(new FileEntry(path, path.getFileName() + "/", true)));
-                paths.stream().filter(path -> Files.isRegularFile(path) && SchematicReader.isSchematicFile(path))
-                        .forEach(path -> addEntry(new FileEntry(path, path.getFileName().toString(), false)));
-            } catch (final IOException e) {
-                Schematica.LOGGER.error("Could not list {}", directory, e);
-            }
         }
     }
 
-    private class FileEntry extends ObjectSelectionList.Entry<FileEntry> {
-        private final Path path;
-        private final String label;
-        private final boolean isDirectory;
+    private final class FileEntry extends ContainerObjectSelectionList.Entry<FileEntry> {
+        private final FileInfo file;
         private final ItemStack icon;
+        private final UiButton button;
         private long lastClick;
 
-        FileEntry(final Path path, final String label, final boolean isDirectory) {
-            this.path = path;
-            this.label = label;
-            this.isDirectory = isDirectory;
-            this.icon = new ItemStack(isDirectory ? Items.CHEST : Items.GRASS_BLOCK);
+        FileEntry(final FileInfo file) {
+            this.file = file;
+            this.icon = new ItemStack(file.isDirectory ? Items.CHEST : Items.FILLED_MAP);
+            this.button = new UiButton(0, 0, 100, 19, Component.literal(file.label), this::click) {
+                @Override
+                protected void renderWidget(final GuiGraphics graphics, final int mouseX, final int mouseY, final float partialTick) {
+                    final boolean chosen = LoadScreen.this.list.getSelected() == FileEntry.this;
+                    if (chosen || isHoveredOrFocused()) {
+                        Ui.box(graphics, getX(), getY(), getWidth(), getHeight(), chosen ? 0xFF2A5B8F : Ui.BUTTON, chosen ? Ui.ACCENT : Ui.LINE);
+                    }
+                    final var font = LoadScreen.this.font;
+                    graphics.renderItem(FileEntry.this.icon, getX() + 2, getY() + 1);
+                    final String detail = file.isDirectory ? "" : size(file.bytes);
+                    graphics.drawString(font, detail, getRight() - 4 - font.width(detail), getY() + 6, Ui.DIM);
+                    Ui.text(graphics, font, getMessage(), getX() + 22, getY() + 6, getWidth() - 32 - font.width(detail), Ui.TEXT);
+                }
+            };
         }
 
-        @Override
-        public Component getNarration() {
-            return Component.literal(this.label);
+        /** A click selects, a second one opens. Folders open at once. */
+        private void click() {
+            final long now = Util.getMillis();
+            final boolean twice = LoadScreen.this.list.getSelected() == this && now - this.lastClick < 400;
+            this.lastClick = now;
+            LoadScreen.this.list.setSelected(this);
+            if (this.file.isDirectory || twice) {
+                activate(this);
+            }
         }
 
         @Override
         public void render(final GuiGraphics graphics, final int index, final int top, final int left, final int width, final int height,
                 final int mouseX, final int mouseY, final boolean hovering, final float partialTick) {
-            graphics.renderItem(this.icon, left + 2, top);
-            graphics.drawString(LoadScreen.this.font, LoadScreen.this.font.plainSubstrByWidth(this.label, width - 28), left + 24, top + 4, 0xFFFFFF);
+            this.button.setPosition(left, top - 1);
+            this.button.setWidth(width);
+            this.button.render(graphics, mouseX, mouseY, partialTick);
         }
 
         @Override
-        public boolean mouseClicked(final double mouseX, final double mouseY, final int button) {
-            final long now = Util.getMillis();
-            if (this.isDirectory || now - this.lastClick < 250) {
-                activate(this);
-            }
-            this.lastClick = now;
-            return true;
+        public List<? extends GuiEventListener> children() {
+            return List.of(this.button);
+        }
+
+        @Override
+        public List<? extends NarratableEntry> narratables() {
+            return List.of(this.button);
         }
     }
 }

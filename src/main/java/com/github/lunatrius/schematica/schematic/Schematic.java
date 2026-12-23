@@ -1,5 +1,7 @@
 package com.github.lunatrius.schematica.schematic;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
@@ -9,11 +11,13 @@ import net.minecraft.world.level.block.state.BlockState;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
  * A block of the world kept in memory. Block entities and entities stay as NBT in the current data version, with
@@ -26,6 +30,8 @@ public class Schematic {
     private final BlockState[] blocks;
     private final Map<BlockPos, CompoundTag> blockEntities = new HashMap<>();
     private final List<CompoundTag> entities = new ArrayList<>();
+    /** Blocks that do not exist in this game, by index, in the form the game saves them. The blocks themselves are air. */
+    private final Int2ObjectMap<CompoundTag> unknownBlocks = new Int2ObjectOpenHashMap<>();
     private String author = "";
 
     public Schematic(final int width, final int height, final int length) {
@@ -65,7 +71,7 @@ public class Schematic {
                 && pos.getZ() >= 0 && pos.getZ() < this.length;
     }
 
-    private int index(final BlockPos pos) {
+    int index(final BlockPos pos) {
         return pos.getX() + (pos.getY() * this.length + pos.getZ()) * this.width;
     }
 
@@ -77,8 +83,64 @@ public class Schematic {
         if (!isInside(pos)) {
             return false;
         }
-        this.blocks[index(pos)] = state;
+        final int index = index(pos);
+        this.blocks[index] = state;
+        if (!this.unknownBlocks.isEmpty()) {
+            this.unknownBlocks.remove(index);
+        }
         return true;
+    }
+
+    /** @param entry holds the "Name" and maybe "Properties"; the same one can be used for many places */
+    void setUnknownBlock(final BlockPos pos, final CompoundTag entry) {
+        if (setBlockState(pos, Blocks.AIR.defaultBlockState())) {
+            this.unknownBlocks.put(index(pos), entry);
+        }
+    }
+
+    Int2ObjectMap<CompoundTag> getUnknownBlocks() {
+        return this.unknownBlocks;
+    }
+
+    /**
+     * A copy with other blocks in it.
+     *
+     * @param states what to put for each state; the others stay
+     * @param unknown what to put for blocks that do not exist, or air
+     * @param changed collects the changed indices
+     */
+    Schematic exchange(final Map<BlockState, BlockState> states, final Function<CompoundTag, BlockState> unknown, final BitSet changed) {
+        final Schematic copy = new Schematic(this.width, this.height, this.length);
+        copy.author = this.author;
+        copy.entities.addAll(this.entities);
+        BlockState last = null;
+        BlockState replacement = null;
+        for (int i = 0; i < this.blocks.length; i++) {
+            final BlockState state = this.blocks[i];
+            if (state != last) {
+                last = state;
+                replacement = states.get(state);
+            }
+            copy.blocks[i] = replacement == null ? state : replacement;
+            if (replacement != null) {
+                changed.set(i);
+            }
+        }
+        this.unknownBlocks.int2ObjectEntrySet().forEach(entry -> {
+            final BlockState state = unknown.apply(entry.getValue());
+            if (state.isAir()) {
+                copy.unknownBlocks.put(entry.getIntKey(), entry.getValue());
+            } else {
+                copy.blocks[entry.getIntKey()] = state;
+                changed.set(entry.getIntKey());
+            }
+        });
+        this.blockEntities.forEach((pos, tag) -> {
+            if (!changed.get(index(pos)) || BlockSwaps.fits(tag, copy.getBlockState(pos))) {
+                copy.blockEntities.put(pos, tag);
+            }
+        });
+        return copy;
     }
 
     public int countBlocks() {
